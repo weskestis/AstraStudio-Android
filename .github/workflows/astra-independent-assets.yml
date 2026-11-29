@@ -1,0 +1,64 @@
+name: Astra 0.15 - 1024 Independent Assets
+on:
+  push:
+    branches: [astra-1024-sample-assets-20261129]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: astra-1024-assets-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  upgrade-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Expand sample capacity and detach assignments
+        run: python3 tools/upgrade_independent_assets_v15.py
+      - name: Verify generated schema and source file integrity
+        run: |
+          python3 tools/generate_capacity_schema.py
+          sha256sum -c SOURCE_MANIFEST.sha256
+          git diff --exit-code -- app/src/main/cpp/core/Limits.h app/src/main/java/com/weskestis/astrastudio/project/ProjectLimits.kt
+      - name: Native capacity and sampler regression tests
+        run: bash scripts/test-native.sh
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install build tools
+        run: sdkmanager 'platforms;android-34' 'build-tools;35.0.0' 'ndk;28.0.13004108' 'cmake;3.22.1'
+      - name: Android Kotlin compilation and unit tests
+        run: bash gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+      - name: Commit tested upgrade to source branch
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add SOURCE_MANIFEST.sha256 tools/capacity-schema.json tools/generate_capacity_schema.py app docs
+          if ! git diff --cached --quiet; then
+            git commit -m 'Astra 0.15: 1024 independent sample assets and updated audio engine [skip ci]'
+            git push origin HEAD:astra-1024-sample-assets-20261129
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AstraStudio-0.15-Independent-Assets-APK
+          path: app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+          if-no-files-found: error
+      - name: Upload native test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AstraStudio-0.15-native-and-gradle-reports
+          path: |
+            build/host/Testing/Temporary/LastTest.log
+            app/build/reports/tests/
+          retention-days: 7
