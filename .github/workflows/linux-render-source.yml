@@ -1,0 +1,23 @@
+name: Linux Render Source Handoff
+on:
+  push:
+    branches: [linux-render-imperial-20261129]
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare native source archive
+        run: |
+          mkdir -p export
+          tar -czf export/astra-linux-native-source.tar.gz             app/src/main/cpp             app/src/main/java/com/weskestis/astrastudio/project             app/src/main/java/com/weskestis/astrastudio/fx             app/src/main/java/com/weskestis/astrastudio/synth             scripts/test-native.sh             MASTERING.md
+          sha256sum export/astra-linux-native-source.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Astra-Linux-Native-Source
+          path: export/astra-linux-native-source.tar.gz
+          retention-days: 7
+          if-no-files-found: error
