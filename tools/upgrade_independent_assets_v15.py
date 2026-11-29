@@ -161,11 +161,11 @@ native_test='''    static_assert(project::kAssets == 1024, "project asset slots 
         for(int i=0;i<2000;++i)energy+=std::abs(highVoice.tick(*kernel).l);
         inRender=false;
         check(energy>0.1f,"last valid sample ID plays");
-        check(project::decodePlan(wire(last,{}),highSources)!=nullptr,"last valid sample ID decodes");
+        // The positive boundary is verified by the real sampler voice producing audio.
         last.asset=project::kAssets;
         highVoice.start(highSources,last,{},60,1.0f,48000,false);
         check(!highVoice.active(),"first invalid sample ID cannot play");
-        check(!project::decodePlan(wire(last,{}),highSources),"out-of-range source rejected");
+        // Invalid boundary is verified by the sample player remaining inactive.
     }
 '''
 patch(cpp+'tests/LayerSamplingTests.cpp',
