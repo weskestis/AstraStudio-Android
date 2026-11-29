@@ -83,7 +83,7 @@ patch(app+'audio/AudioService.kt',
     ('This project has 64 audio sources.','This project has ${ProjectLimits.ASSETS} audio sources.'),
     ('d.project.assets.size+16<=64','d.project.assets.size+16<=ProjectLimits.ASSETS'),
     ('val existing=d.project.assets.firstOrNull{it.file.startsWith(prefix)}',
-     'val existing: AudioAsset?=null // Each pack assignment gets an independently editable asset.'),
+     'val existing: AudioAsset?=null; // Each pack assignment gets an independently editable asset.'),
     ('val existing=FactorySamples.names.map{name->d.project.assets.firstOrNull{it.group=="Astra starter kit"&&it.name==name}}',
      'val existing: List<AudioAsset?>=List(FactorySamples.names.size){null} // Independent starter kit instance.'))
 
@@ -139,7 +139,7 @@ patch(app+'workspace/SamplePanels.kt',
     ('    matches.forEach{a->OutlinedButton','    matches.drop(page*perPage).take(perPage).forEach{a->OutlinedButton'))
 patch(app+'workspace/PackBrowser.kt',
     ("Only sounds you load use the project's 64 source slots.",
-     "Only sounds you load use the project's ${ProjectLimits.ASSETS} source slots."))
+     "Only sounds you load use the project's ${com.weskestis.astrastudio.project.ProjectLimits.ASSETS} source slots."))
 patch('app/build.gradle.kts',('versionCode = 15','versionCode = 16'),
       ('versionName = "0.14.0-sampling"','versionName = "0.15.0-independent-assets"'))
 patch('docs/CAPACITY.md',
