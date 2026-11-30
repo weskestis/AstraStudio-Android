@@ -72,7 +72,7 @@ data class StudioState(
     val midiDevices: Int = 0,
     val effects: List<FxConfig> = List(AudioBridge.TRACK_COUNT) { FxConfig.initial() },
     val fxStats: FxStats = FxStats(),
-    val limiterDrive: Float = 0f,
+    val limiterDrive: Float = -1f, // RAW master, no automatic limiter
     val limiterRelease: Float = 80f,
     val meterTrack: Int = ProjectLimits.TRACKS,
     val patches: List<SynthPatch> = List(AudioBridge.TRACK_COUNT) { SynthPatch.initial() },
@@ -150,7 +150,7 @@ class AudioService : Service() {
     private fun adopt(candidate: ProjectDocument) {
         val d=FrozenTracks.reconcile(candidate,true)
         val changed=document()!=d
-        mutableState.value=mutableState.value.copy(revision=mutableState.value.revision+if(changed)1 else 0,project=d.project,bpm=d.bpm,master=d.master,limiterDrive=d.limiterDrive,limiterRelease=d.limiterRelease,
+        mutableState.value=mutableState.value.copy(revision=mutableState.value.revision+if(changed)1 else 0,project=d.project,bpm=d.bpm,master=d.master,limiterDrive=-1f,limiterRelease=d.limiterRelease,
             tracks=d.tracks,patches=d.patches,effects=d.effects,canUndo=history.canUndo,canRedo=history.canRedo)
         control.removeCallbacks(saveProject);control.postDelayed(saveProject,500)
     }
@@ -212,7 +212,7 @@ class AudioService : Service() {
             val savedFx = getSharedPreferences("fx-v1", MODE_PRIVATE)
             mutableState.value = mutableState.value.copy(
                 effects = List(AudioBridge.TRACK_COUNT) { index -> FxConfig.decode(savedFx.getString("track-$index", null)) ?: fxPresets[0] },
-                limiterDrive = savedFx.getFloat("limiter-drive", 0f).takeIf { it.isFinite() }?.coerceIn(0f,24f) ?: 0f,
+                limiterDrive = -1f, // Always open RAW, including previously saved projects.
                 limiterRelease = savedFx.getFloat("limiter-release", 80f).takeIf { it.isFinite() }?.coerceIn(20f,500f) ?: 80f,
             )
             mutableState.value=mutableState.value.copy(busy=true,work="Opening project")
@@ -389,7 +389,7 @@ class AudioService : Service() {
     fun launchScene(scene: Int){control.post{if(!wantsAudio||mutableState.value.busy)return@post;finishRecording();commit{it.copy(project=it.project.copy(mode=0))};pendingLaunch=Triple(0,scene,true)}}
     fun stopTrack(track: Int){control.post{if(wantsAudio)bridge.launch(track,-1,mutableState.value.project.launchBeats.toFloat())}}
     fun seek(beat: Double){control.post{if(beat.isFinite()&&beat in 0.0..65536.0)bridge.seek(beat)}}
-    fun master(value: Float){control.post{if(value.isFinite())commit("master"){it.copy(master=value.coerceIn(0f,1f))}}}
+    fun master(value: Float){control.post{if(value.isFinite())commit("master"){it.copy(master=value.coerceIn(0f,2f))}}}
     fun tempo(value: Float){control.post{setTempo(value)}}
     private fun setTempo(value: Float){if(value.isFinite())commit("tempo"){it.copy(bpm=value.coerceIn(30f,300f))}}
     fun tapTempo() { control.post {
@@ -435,7 +435,7 @@ class AudioService : Service() {
     fun meterTrack(track: Int) { control.post {
         if (track in 0..ProjectLimits.TRACKS) { mutableState.value = mutableState.value.copy(meterTrack = track); bridge.meterTrack(track) }
     } }
-    fun limiterDrive(value: Float){control.post{if(value.isFinite())commit("limiter-drive"){it.copy(limiterDrive=value.coerceIn(0f,24f))}}}
+    fun limiterDrive(value: Float){control.post{if(value.isFinite())commit("limiter-drive"){it.copy(limiterDrive=-1f)}}}
     fun limiterRelease(value: Float){control.post{if(value.isFinite())commit("limiter-release"){it.copy(limiterRelease=value.coerceIn(20f,500f))}}}
 
     /** Two sample-scheduled bars using the selected track's current synth. */
