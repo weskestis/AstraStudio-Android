@@ -557,7 +557,7 @@ class AudioService : Service() {
     fun cancelWork(){cancelled.set(true);if(::bridge.isInitialized)bridge.cancelExport()}
     fun importAudio(uri: Uri,slot: Int){work("Importing audio",{d->
         val target=if(d.project.clip(slot)==null)slot else d.project.emptySlot(slot%ProjectLimits.TRACKS)?:error("This track has no empty clip slots.")
-        val id=(0..63).firstOrNull{i->d.project.asset(i)==null}?:error("The project holds up to 64 audio files.")
+        val id=(0 until ProjectLimits.ASSETS).firstOrNull{i->d.project.asset(i)==null}?:error("The project holds up to ${ProjectLimits.ASSETS} audio files.")
         val (name,file)=files.importAudio(uri,cancelled)
         try{
             check(bridge.loadAssets(d.project.assets.map{it.id to files.audioFile(it)}+(id to file))){"Unsupported WAV, invalid sample data, or playback-page budget exceeded."}
@@ -569,7 +569,31 @@ class AudioService : Service() {
     },"Audio imported into the selected track. Select its clip to edit the waveform.")}
     fun instrument(track: Int,mode: Int){if(track in 0 until ProjectLimits.TRACKS&&mode in 0..2)projectEdit{it.instrument(track){i->i.copy(mode=mode)}}}
     fun sampleEdit(track: Int,pad: Int,edit: (SampleZone)->SampleZone){if(track in 0 until ProjectLimits.TRACKS&&pad in -1..15)projectEdit("sample-$track-$pad"){it.instrument(track){i->i.edit(pad,edit)}}}
-    fun assignSample(track: Int,pad: Int,asset: Int,layer: Int=0){if(track in 0 until ProjectLimits.TRACKS&&pad in -1..15)projectEdit{p->val a=p.asset(asset)?:error("Choose a sample.");p.instrument(track){i->i.editLayer(pad,layer){it.load(a)}.copy(mode=if(pad<0)1 else 2)}}}
+    /** Each assignment receives its own editable asset and audio filename.
+     * The source library sound remains unchanged. File I/O stays off the callback. */
+    private fun independentAsset(d: ProjectDocument,source: AudioAsset): Pair<ProjectDocument,AudioAsset> {
+        require(AudioStorage.canAdd(d.project,source.frames)){"Independent assignment exceeds the 1,024-slot or 8 GiB source budget."}
+        val id=(0 until ProjectLimits.ASSETS).firstOrNull{n->d.project.asset(n)==null}?:error("Project asset pool is full.")
+        val file=File(files.audioDir,"ind_${id}_${java.util.UUID.randomUUID().toString().replace("-","").take(12)}.wav")
+        try {
+            files.audioFile(source).inputStream().use{input->file.outputStream().use{ProjectFiles.copy(input,it,ProjectFiles.MAX_MEDIA_BYTES,cancelled)}}
+            val copy=source.copy(id=id,file=file.name,name=(source.name+" #"+id).take(128))
+            val next=d.copy(project=d.project.copy(assets=d.project.assets+copy))
+            require(next.valid()){ "The independent sample exceeds the project capacity." }
+            loadAssets(next)
+            return next to copy
+        }catch(e:Exception){file.delete();throw e}
+    }
+    fun assignSample(track: Int,pad: Int,asset: Int,layer: Int=0){
+        if(track !in 0 until ProjectLimits.TRACKS||pad !in -1..15)return
+        work("Assigning independent sound",{d->
+            val source=d.project.asset(asset)?:error("Choose a sample.")
+            val (base,copy)=independentAsset(d,source)
+            val next=base.copy(project=base.project.instrument(track){i->
+                i.editLayer(pad,layer){it.load(copy)}.copy(mode=if(pad<0)1 else 2)})
+            require(next.valid());next
+        },"Independent sound assigned. Changes to this pad will not modify another sample slot.")
+    }
     fun sampleLayerEdit(track: Int,pad: Int,layer: Int,edit: (SampleZone)->SampleZone){projectEdit("sample-$track-$pad-$layer"){it.instrument(track){i->i.editLayer(pad,layer,edit)}}}
     fun addSampleLayer(track: Int,pad: Int){projectEdit{it.instrument(track){i->i.addLayer(pad)}}}
     fun removeSampleLayer(track: Int,pad: Int,layer: Int){projectEdit{it.instrument(track){i->i.removeLayer(pad,layer)}}}
@@ -601,14 +625,19 @@ class AudioService : Service() {
     fun deleteInstrument(id: String){work("Removing saved instrument",{_->try{instrumentLibrary.delete(id)}finally{refreshInstruments()};null},"Saved instrument removed. Copies already loaded into projects are retained.")}
     fun sampleFavorite(asset: Int){projectEdit{p->p.copy(assets=p.assets.map{if(it.id==asset)it.copy(favorite=!it.favorite)else it})}}
     fun sampleGroup(asset: Int,name: String){projectEdit{p->p.copy(assets=p.assets.map{if(it.id==asset)it.copy(group=name.trim().take(64))else it})}}
-    fun sampleClip(asset: Int,slot: Int){projectEdit{p->val a=p.asset(asset)?:error("Choose a sample.");val target=if(p.clip(slot)==null)slot else p.emptySlot(slot%ProjectLimits.TRACKS)?:error("This track has no empty slots.")
-        p.put(Clip(target,a.name.take(64),(a.frames.toDouble()/a.rate*mutableState.value.bpm/60).coerceAtLeast(.0625),asset=a.id,last=a.frames))}}
+    fun sampleClip(asset: Int,slot: Int){work("Adding independent audio clip",{d->
+        val source=d.project.asset(asset)?:error("Choose a sample.")
+        val target=if(d.project.clip(slot)==null)slot else d.project.emptySlot(slot%ProjectLimits.TRACKS)?:error("This track has no empty slots.")
+        val (base,copy)=independentAsset(d,source)
+        base.copy(project=base.project.put(Clip(target,copy.name.take(64),
+            (copy.frames.toDouble()/copy.rate*d.bpm/60).coerceAtLeast(.0625),asset=copy.id,last=copy.frames)))
+    },"Independent audio clip added.")}
     fun hitPad(track: Int,pad: Int){if(track !in 0 until ProjectLimits.TRACKS||pad !in 0..15)return;val id=nextTouchId();noteOn(track,36+pad,id);control.postDelayed({noteOff(track,id)},120)}
     fun previewSample(id: Int){control.post{if(wantsAudio&&!mutableState.value.busy&&syncEngine())bridge.preview(id)else message("Start audio to audition samples.")}}
     fun stopPreview(){selectionPreview.stop();control.post{bridge.stopPreview()}}
     private fun addSamples(d: ProjectDocument,items: List<Pair<String,File>>,group: String): ProjectDocument {
-        require(items.isNotEmpty()&&items.size+d.project.assets.size<=64){"A project holds 64 samples."}
-        val ids=(0..63).filter{d.project.asset(it)==null}.take(items.size)
+        require(items.isNotEmpty()&&items.size+d.project.assets.size<=ProjectLimits.ASSETS){"A project holds ${ProjectLimits.ASSETS} samples."}
+        val ids=(0 until ProjectLimits.ASSETS).filter{d.project.asset(it)==null}.take(items.size)
         check(bridge.loadAssets(d.project.assets.map{it.id to files.audioFile(it)}+items.mapIndexed{i,p->ids[i] to p.second})){"Unsupported audio, invalid samples, or playback-page budget exceeded."}
         val added=items.mapIndexed{i,p->val info=requireNotNull(bridge.assetInfo(ids[i]));AudioAsset(ids[i],p.first.take(128).ifBlank{"Sample"},p.second.name,info[0].toInt(),info[1].toLong(),info.drop(2).map{it.toFloat()},group=group.take(64),cycle=WaveFile(p.second).use{it.cycle})}
         check(!cancelled.get()){ "Cancelled." }
@@ -617,8 +646,8 @@ class AudioService : Service() {
     fun importSamples(uris: List<Uri>,pack: Boolean=false){work("Importing samples",{d->
         val created=mutableListOf<Pair<String,File>>()
         try{
-            require(uris.isNotEmpty()&&uris.size<=64-d.project.assets.size){"Choose at most ${64-d.project.assets.size} samples."}
-            if(pack){require(uris.size==1);created+=files.importPack(uris[0],64-d.project.assets.size,cancelled)}else for(uri in uris)created+=files.importAudio(uri,cancelled)
+            require(uris.isNotEmpty()&&uris.size<=ProjectLimits.ASSETS-d.project.assets.size){"Choose at most ${ProjectLimits.ASSETS-d.project.assets.size} samples."}
+            if(pack){require(uris.size==1);created+=files.importPack(uris[0],ProjectLimits.ASSETS-d.project.assets.size,cancelled)}else for(uri in uris)created+=files.importAudio(uri,cancelled)
             addSamples(d,created,if(pack)files.displayName(uris[0]).substringBeforeLast('.').take(64).ifBlank{"Imported pack"} else "Imports")
         }catch(e: Exception){created.forEach{it.second.delete()};throw e}
     },"Samples added. Audition, favorite, or assign them to the sampler and pads.")}
@@ -652,11 +681,11 @@ class AudioService : Service() {
         require(track in 0 until ProjectLimits.TRACKS&&slot in 0 until ProjectLimits.CLIPS&&slot%ProjectLimits.TRACKS==track&&target in -1..19)
         val catalog=packs.catalog();val sound=requireNotNull(catalog.sound(key)){"That sound is not installed."}
         val source=packs.file(catalog,sound);val prefix="pack_${sound.sha256}_"
-        val existing=d.project.assets.firstOrNull{it.file.startsWith(prefix)}
+        val existing: AudioAsset? = null; // Each pack assignment gets an independently editable asset.
         val file=existing?.let(files::audioFile)?:File(files.audioDir,"$prefix${java.util.UUID.randomUUID().toString().replace("-","").take(16)}.wav");var created=false
         try{
             val next=if(existing!=null)d else {
-                require(d.project.assets.size<64){"This project has 64 audio sources. The installed pack remains available in other projects."}
+                require(d.project.assets.size<ProjectLimits.ASSETS){"This project has ${ProjectLimits.ASSETS} audio sources. The installed pack remains available in other projects."}
                 if(!file.exists()){created=true;source.inputStream().use{input->file.outputStream().use{ProjectFiles.copy(input,it,ProjectFiles.MAX_MEDIA_BYTES,cancelled)}}}
                 addSamples(d,listOf(sound.name to file),catalog.pack(sound).name)
             }
@@ -678,9 +707,9 @@ class AudioService : Service() {
     fun factoryKit(track: Int){work("Creating starter kit",{d->
         require(track in 0 until ProjectLimits.TRACKS);val created=mutableListOf<Pair<String,File>>()
         try{
-            val existing=FactorySamples.names.map{name->d.project.assets.firstOrNull{it.group=="Astra starter kit"&&it.name==name}}
+            val existing: List<AudioAsset?> = List(FactorySamples.names.size){null} // Independent starter kit instance.
             val next=if(existing.all{it!=null})d else {
-                require(d.project.assets.size+16<=64){"The starter kit needs 16 free sample slots."}
+                require(d.project.assets.size+16<=ProjectLimits.ASSETS){"The starter kit needs 16 free sample slots."}
                 for(i in FactorySamples.names.indices){val file=File(files.audioDir,"${java.util.UUID.randomUUID()}.wav");created+=FactorySamples.names[i] to file;FactorySamples.write(i,file,cancelled)}
                 addSamples(d,created,"Astra starter kit")
             }

@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 namespace astra::project {
-constexpr int kTracks=kTrackCount,kScenes=kSceneCount,kClips=kClipCount,kAssets=64,kMaxRegions=kRegionCount,kMaxNotes=256,kMaxPoints=64;
+constexpr int kTracks=kTrackCount,kScenes=kSceneCount,kClips=kClipCount,kAssets=kAssetCount,kMaxRegions=kRegionCount,kMaxNotes=256,kMaxPoints=64;
 constexpr uint32_t kSequenceId=0x40000000U;
 using Samples=std::array<std::shared_ptr<const Sample>,kAssets>;
 struct Note {double start{},length{};int pitch{};float velocity{};};

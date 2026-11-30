@@ -1,4 +1,5 @@
 #pragma once
+#include "core/Limits.h"
 #include "fx/FxPrimitives.h"
 #include <array>
 #include <algorithm>
@@ -47,7 +48,7 @@ private:
 // One MIDI voice owns four fixed sample players. Raw sources stay owned by its Plan.
 class LayerVoice {
 public:
-    using Sources=std::array<std::shared_ptr<const project::Sample>,64>;
+    using Sources=std::array<std::shared_ptr<const project::Sample>,kAssetCount>;
     void start(const Sources& sources,const Zone& base,const std::array<Zone,3>& extra,int note,float velocity,double rate,bool drum)noexcept;
     void release(bool force=false)noexcept{for(auto& v:voices_)v.release(force);}
     void choke(unsigned mask)noexcept{for(auto& v:voices_)if(v.group()>0&&(mask&(1u<<v.group())))v.choke();}

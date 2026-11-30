@@ -6,7 +6,8 @@ inline constexpr int kSceneCount = 8;
 inline constexpr int kClipCount = 400;
 inline constexpr int kRegionCount = 2048;
 inline constexpr int kProjectWireLimit = 1000000;
-inline constexpr int kProjectJsonBytes = 33554432;
+inline constexpr int kProjectJsonBytes = 67108864;
+inline constexpr int kAssetCount = 1024;
 inline constexpr int kSequenceValues = 151;
 inline constexpr int kFxValues = 269;
 }

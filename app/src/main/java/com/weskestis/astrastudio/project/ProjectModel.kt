@@ -101,11 +101,11 @@ data class Project(val name: String="Untitled",val numerator: Int=4,val denomina
         if(!loopStart.isFinite()||!loopEnd.isFinite()||loopStart<0||loopEnd<=loopStart||loopEnd>65536)return false
         if(clips.size>ProjectLimits.CLIPS||clips.map{it.slot}.toSet().size!=clips.size||regions.size>ProjectLimits.REGIONS||regions.map{it.id}.toSet().size!=regions.size)return false
         if(instruments.size!=ProjectLimits.TRACKS||instruments.any{!it.valid(assets)})return false
-        if(assets.size>64||assets.map{it.id}.toSet().size!=assets.size||assets.sumOf{it.frames}>AudioStorage.MAX_PROJECT_FRAMES)return false
-        for(a in assets)if(a.id !in 0..63||a.rate !in 8000..384000||a.frames !in 1..AudioStorage.MAX_ASSET_FRAMES||!a.file.matches(Regex("[A-Za-z0-9_-]{1,100}\\.wav"))||a.name.isBlank()||a.name.length>128||a.group.length>64||a.waveform.size!=1024||a.waveform.any{!it.isFinite()||abs(it)>8})return false
+        if(assets.size>ProjectLimits.ASSETS||assets.map{it.id}.toSet().size!=assets.size||assets.sumOf{it.frames}>AudioStorage.MAX_PROJECT_FRAMES)return false
+        for(a in assets)if(a.id !in 0 until ProjectLimits.ASSETS||a.rate !in 8000..384000||a.frames !in 1..AudioStorage.MAX_ASSET_FRAMES||!a.file.matches(Regex("[A-Za-z0-9_-]{1,100}\\.wav"))||a.name.isBlank()||a.name.length>128||a.group.length>64||a.waveform.size!=1024||a.waveform.any{!it.isFinite()||abs(it)>8})return false
         for(c in clips){
             if(!c.sourceBpm.isFinite()||c.sourceBpm !in 30.0..300.0||!c.pitch.isFinite()||c.pitch !in -24.0..24.0||c.warpStart<0||(!c.isAudio&&(c.warp||c.warpStart!=0L||c.pitch!=0.0)))return false
-            if(c.slot !in 0 until ProjectLimits.CLIPS||c.name.isBlank()||c.name.length>64||!c.length.isFinite()||c.length !in .0625..65536.0||c.root !in 0..11||c.asset !in -1..63||c.first<0||c.last<0||c.notes.size>256||c.notes.map{it.id}.toSet().size!=c.notes.size||c.automation.size!=4)return false
+            if(c.slot !in 0 until ProjectLimits.CLIPS||c.name.isBlank()||c.name.length>64||!c.length.isFinite()||c.length !in .0625..65536.0||c.root !in 0..11||c.asset !in -1 until ProjectLimits.ASSETS||c.first<0||c.last<0||c.notes.size>256||c.notes.map{it.id}.toSet().size!=c.notes.size||c.automation.size!=4)return false
             if(c.isAudio){val a=asset(c.asset)?:return false;if(c.last<=c.first||c.last>a.frames||c.notes.isNotEmpty()||c.warpStart>=c.last-c.first)return false}
             for(n in c.notes)if(n.id !in 1..1000000000||!n.beat.isFinite()||!n.length.isFinite()||n.beat<0||n.length<1.0/960||n.beat+n.length>c.length+1e-8||n.pitch !in 0..127||!n.velocity.isFinite()||n.velocity !in .001f..1f)return false
             for(lane in 0..3){val points=c.automation[lane];if(points.size>64)return false;var last=-1.0

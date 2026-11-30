@@ -16,9 +16,9 @@ This is pitch-linked sample playback: transposition changes speed and duration. 
 
 ## Browser and packs
 
-**Samples → Project samples → Import samples** accepts a multi-selection of audio through Android's document picker. These sources belong to the current project, including favorites and collection labels. The active project supports **64 sources**, **2 GiB per file** and **8 GiB of stereo-float-equivalent frames**, with 128 MiB of active native source pages/resident data. Large ordinary sources stream.
+**Samples → Project samples → Import samples** accepts a multi-selection of audio through Android's document picker. These sources belong to the current project, including favorites and collection labels. The active project supports **1,024 sources**, **2 GiB per file** and **8 GiB of stereo-float-equivalent frames**, with 128 MiB of active native source pages/resident data. Large ordinary sources stream.
 
-**Samples → Sound packs → Install pack parts** installs `.riftpack` files or PCM WAV ZIPs into a separate persistent library of up to 20,000 sounds. All seven Rift parts work directly; only chosen sounds enter the project's 64 slots. Search/filter, preview, favorite, then load into a sampler, pad, audio clip or wavetable oscillator. Read [Sound packs](SOUND_PACKS.md) for installation, editing and exact limits.
+**Samples → Sound packs → Install pack parts** installs `.riftpack` files or PCM WAV ZIPs into a separate persistent library of up to 20,000 sounds. All seven Rift parts work directly; only chosen sounds enter the project's 1,024 slots. Search/filter, preview, favorite, then load into a sampler, pad, audio clip or wavetable oscillator. Read [Sound packs](SOUND_PACKS.md) for installation, editing and exact limits.
 
 Project samples retain the existing reduced-level native preview of up to 10 seconds. Installed-pack previews use an independent disk-backed audition and pause transport. Neither changes the composition or Undo history. Back/Stop ends audition. Project copies and selected wavetable sources travel in portable saves; installed originals remain unchanged.
 

@@ -24,6 +24,23 @@ void render(RenderCore& core,std::array<float,1024>& out){inRender=true;core.ren
 }
 int main(){auto kernel=std::make_unique<sampler::Kernel>();auto source=tone();project::Samples sources{};sources[0]=source;const auto z=zone();std::array<sampler::Zone,3> extra{};
     {sampler::Voice single;sampler::LayerVoice stack;single.start(source.get(),z,60,1,48000,false);stack.start(sources,z,extra,60,1,48000,false);inRender=true;for(int i=0;i<48000;++i){const auto a=single.tick(*kernel),b=stack.tick(*kernel);check(a.l==b.l&&a.r==b.r,"one layer remains bit exact");}inRender=false;}
+    static_assert(project::kAssets == 1024, "project asset slots must match capacity schema");
+    { // Native boundary: #1023 must play; #1024 must fail safely.
+        auto last=zone();last.asset=project::kAssets-1;
+        project::Samples highSources{};highSources[last.asset]=source;
+        sampler::LayerVoice highVoice;
+        highVoice.start(highSources,last,{},60,1.0f,48000,false);
+        float energy=0;
+        inRender=true;
+        for(int i=0;i<2000;++i)energy+=std::abs(highVoice.tick(*kernel).l);
+        inRender=false;
+        check(energy>0.1f,"last valid sample ID plays");
+        // The positive boundary is verified by the real sampler voice producing audio.
+        last.asset=project::kAssets;
+        highVoice.start(highSources,last,{},60,1.0f,48000,false);
+        check(!highVoice.active(),"first invalid sample ID cannot play");
+        // Invalid boundary is verified by the sample player remaining inactive.
+    }
     extra.fill(z);extra[0].pitch=12;extra[1].pitch=-12;extra[1].gain=.3f;extra[2].reverse=true;extra[2].pan=-.7f;extra[2].attack=.02;extra[2].fadeIn=120;extra[2].fadeOut=480;
     {std::array<sampler::Voice,4> independent;sampler::LayerVoice stack;for(int i=0;i<4;++i)independent[i].start(source.get(),i==0?z:extra[i-1],64,.7,192000,false);stack.start(sources,z,extra,64,.7,192000,false);inRender=true;for(int i=0;i<24000;++i){fx::Stereo expected{};for(auto& v:independent)expected=expected+v.tick(*kernel);const auto actual=stack.tick(*kernel);check(expected.l==actual.l&&expected.r==actual.r,"four independent zones sum exactly at 192k");}stack.release(true);for(int i=0;i<12000;++i)stack.tick(*kernel);check(!stack.active(),"all layers release");inRender=false;}
     {auto constant=tone();std::fill(constant->stereo.begin(),constant->stereo.end(),.5f);auto edge=z;edge.fadeIn=1000;edge.fadeOut=1000;sampler::Voice v;v.start(constant.get(),edge,60,1,48000,false);float at100=0,at2000=0,atEnd=0;for(int i=0;i<48000;++i){const auto s=v.tick(*kernel);if(i==100)at100=s.l;if(i==2000)at2000=s.l;if(i==47999)atEnd=s.l;}check(std::abs(at100-.05)<1e-6&&at2000==.5f&&atEnd==0,"fades affect edges and preserve interior");}

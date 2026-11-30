@@ -181,12 +181,12 @@ Java_com_weskestis_astrastudio_audio_AudioBridge_nativeReadSequence(JNIEnv* env,
 }
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_weskestis_astrastudio_audio_AudioBridge_nativeLoadAssets(JNIEnv* env,jobject,jlong handle,jintArray ids,jobjectArray paths){
-    if(!ids||!paths||env->GetArrayLength(ids)!=env->GetArrayLength(paths)||env->GetArrayLength(ids)>64)return JNI_FALSE;
+    if(!ids||!paths||env->GetArrayLength(ids)!=env->GetArrayLength(paths)||env->GetArrayLength(ids)>astra::project::kAssets)return JNI_FALSE;
     assetCancel=false;
-    try{astra::project::Samples old,next;std::array<std::string,64> oldPaths,nextPaths;std::array<jint,64> indices{};
+    try{astra::project::Samples old,next;std::array<std::string,astra::project::kAssets> oldPaths,nextPaths;std::array<jint,astra::project::kAssets> indices{};
         {std::lock_guard guard(registryMutex);auto* e=findEngine(handle);if(!e)return JNI_FALSE;old=e->samples;oldPaths=e->samplePaths;}
         const int count=env->GetArrayLength(ids);env->GetIntArrayRegion(ids,0,count,indices.data());if(env->ExceptionCheck())return JNI_FALSE;std::size_t used=0;int64_t sourceFrames=0;
-        for(int i=0;i<count;++i){const int id=indices[i];if(id<0||id>=64||next[id])return JNI_FALSE;
+        for(int i=0;i<count;++i){const int id=indices[i];if(id<0||id>=astra::project::kAssets||next[id])return JNI_FALSE;
             auto value=static_cast<jstring>(env->GetObjectArrayElement(paths,i));{Utf path(env,value);if(!path.text)return JNI_FALSE;nextPaths[id]=path.text;
                 if(old[id]&&oldPaths[id]==path.text)next[id]=old[id];else next[id]=astra::project::readSample(path.text,astra::project::kPlaybackBudget-used,true,&assetCancel);}
             env->DeleteLocalRef(value);if(!next[id])return JNI_FALSE;used+=next[id]->memoryBytes();sourceFrames+=next[id]->frames();if(used>astra::project::kPlaybackBudget||sourceFrames>astra::project::kProjectSourceFrames)return JNI_FALSE;
@@ -197,7 +197,7 @@ Java_com_weskestis_astrastudio_audio_AudioBridge_nativeLoadAssets(JNIEnv* env,jo
 extern "C" JNIEXPORT jdoubleArray JNICALL
 Java_com_weskestis_astrastudio_audio_AudioBridge_nativeAssetInfo(JNIEnv* env,jobject,jlong handle,jint id){
     std::shared_ptr<const astra::project::Sample> sample;
-    {std::lock_guard guard(registryMutex);auto* e=findEngine(handle);if(!e||id<0||id>=64)return nullptr;sample=e->samples[id];}
+    {std::lock_guard guard(registryMutex);auto* e=findEngine(handle);if(!e||id<0||id>=astra::project::kAssets)return nullptr;sample=e->samples[id];}
     if(!sample)return nullptr;std::array<double,1026> result{};result[0]=sample->rate;result[1]=static_cast<double>(sample->frames());
     for(int i=0;i<1024;++i)result[2+i]=sample->peaks[i];
     auto array=env->NewDoubleArray(1026);if(array)env->SetDoubleArrayRegion(array,0,1026,result.data());return array;
@@ -226,7 +226,7 @@ Java_com_weskestis_astrastudio_audio_AudioBridge_nativeExportProgress(JNIEnv*,jo
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_weskestis_astrastudio_audio_AudioBridge_nativeStretch(JNIEnv* env,jobject,jlong handle,jstring path,jint id,jlong first,jlong last,jlong frames,jdouble semitones){
-    if(!path||id<0||id>=64)return 1;
+    if(!path||id<0||id>=astra::project::kAssets)return 1;
     bool expected=false;if(!exportBusy.compare_exchange_strong(expected,true))return 1;
     struct Done{~Done(){exportBusy.store(false);}}done;exportCancel=false;exportProgress=0;
     try{std::shared_ptr<const astra::project::Sample> sample;

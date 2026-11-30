@@ -32,7 +32,7 @@ public:
     bool setProject(std::span<const double> data) noexcept;
     project::Snapshot sequenceSnapshot() const noexcept;
     project::Samples samples;
-    std::array<std::string,64> samplePaths;
+    std::array<std::string,kAssetCount> samplePaths;
     FxSnapshot effectsSnapshot() noexcept;
     void panic() noexcept;
     int32_t setBufferBursts(int32_t bursts) noexcept;

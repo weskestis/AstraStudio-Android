@@ -53,7 +53,7 @@ import com.weskestis.astrastudio.project.AudioAsset
     }
     Text("SOUND PACKS · ${catalog.sounds.size} sounds",fontWeight=FontWeight.Bold,color=Green,modifier=Modifier.testTag("Sound pack browser"))
     Tools{Action("Install pack parts",!s.busy,"Install sound packs",install);FilterChip(favorites,{favorites=!favorites;page=0},label={Text("★ Favorites")})}
-    Text("Select all your .riftpack parts together, or a WAV ZIP. Installed packs stay available across projects. Only sounds you load use the project's 64 source slots.",fontSize=12.sp,color=Muted)
+    Text("Select all your .riftpack parts together, or a WAV ZIP. Installed packs stay available across projects. Only sounds you load use the project's ${com.weskestis.astrastudio.project.ProjectLimits.ASSETS} source slots.",fontSize=12.sp,color=Muted)
     if(catalog.warning.isNotBlank())Text(catalog.warning,color=Green)
     if(catalog.packs.isEmpty()){
         Text("Your Rift collection: MAYGE Arcane (2 parts), Ember Riddim (2), MAG Trance (2), Trance Starter (1). All seven parts contain 1,194 samples and 6 wavetables.",fontSize=13.sp,modifier=Modifier.padding(vertical=12.dp))

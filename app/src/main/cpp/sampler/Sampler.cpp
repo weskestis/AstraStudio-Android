@@ -94,7 +94,7 @@ fx::Stereo Voice::tick(const Kernel& kernel)noexcept {
     last_=value;return value;
 }
 void LayerVoice::start(const Sources& sources,const Zone& base,const std::array<Zone,3>& extra,int note,float velocity,double rate,bool drum)noexcept {
-    for(int i=0;i<4;++i){const auto& z=i==0?base:extra[i-1];if(z.asset>=0&&z.asset<64&&sources[z.asset])voices_[i].start(sources[z.asset].get(),z,note,velocity,rate,drum);else voices_[i].silence();}
+    for(int i=0;i<4;++i){const auto& z=i==0?base:extra[i-1];if(z.asset>=0&&z.asset<kAssetCount&&sources[z.asset])voices_[i].start(sources[z.asset].get(),z,note,velocity,rate,drum);else voices_[i].silence();}
 }
 
 }

@@ -13,6 +13,17 @@ class CapacityTests {
     private val presets=SynthSchema.presets.map{SynthPatch.initial().copy(name=it)}
     private fun doc(p: Project=Project())=ProjectDocument(p,145f,.7f,0f,80f,List(ProjectLimits.TRACKS){TrackControls()},List(ProjectLimits.TRACKS){presets[0]},List(ProjectLimits.TRACKS){FxConfig.initial()})
     private fun rejects(f: ()->Unit)=assertTrue(runCatching(f).isFailure)
+    @Test fun asset1024CapacityAndBoundary() {
+        val waveform=List(1024){0f}
+        val last=AudioAsset(1023,"Last sample","independent_1023.wav",48000,48000,waveform)
+        val d=doc(Project(assets=listOf(last)))
+        assertTrue(d.valid())
+        assertEquals(d,ProjectCodec.decode(ProjectCodec.encode(d)))
+        assertFalse(doc(Project(assets=listOf(last.copy(id=1024)))).valid())
+        val second=last.copy(id=1000,file="independent_1000.wav")
+        assertTrue(doc(Project(assets=listOf(last,second))).valid())
+        assertFalse(doc(Project(assets=listOf(last,last))).valid())
+    }
     @Test fun trackFiftyHasEightIndependentClips(){
         var p=Project();repeat(8){scene->val slot=p.emptySlot(49)!!;assertEquals(scene*50+49,slot);p=p.put(Clip(slot).add(0.0,29+scene,1.0))}
         assertNull(p.emptySlot(49));assertEquals(50,AudioBridge.TRACK_COUNT)

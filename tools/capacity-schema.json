@@ -3,5 +3,6 @@
   "scenes": 8,
   "regions": 2048,
   "nativeValues": 1000000,
-  "projectJsonBytes": 33554432
+  "assets": 1024,
+  "projectJsonBytes": 67108864
 }

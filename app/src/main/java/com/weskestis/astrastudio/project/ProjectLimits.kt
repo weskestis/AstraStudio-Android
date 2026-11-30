@@ -7,7 +7,8 @@ object ProjectLimits {
     const val CLIPS = 400
     const val REGIONS = 2048
     const val NATIVE_VALUES = 1000000
-    const val JSON_BYTES = 33554432
+    const val JSON_BYTES = 67108864
+    const val ASSETS = 1024
     const val SEQUENCE_VALUES = 151
     const val FX_VALUES = 269
 }

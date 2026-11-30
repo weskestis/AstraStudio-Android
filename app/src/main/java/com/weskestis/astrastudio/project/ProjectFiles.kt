@@ -45,7 +45,7 @@ class ProjectFiles(private val context: Context) {
         }catch(e: Exception){dest.delete();throw e}finally{source.delete()}
     }
     fun importPack(uri: Uri,limit: Int,cancel: AtomicBoolean): List<Pair<String,File>> {
-        require(limit in 1..64){"The project sample browser is full (64 samples)."}
+        require(limit in 1..ProjectLimits.ASSETS){"The project sample browser is full (${ProjectLimits.ASSETS} samples)."}
         val result=mutableListOf<Pair<String,File>>();val scratch=File(context.cacheDir,"pack-${UUID.randomUUID()}.bin")
         val discard=object: OutputStream(){override fun write(b: Int){};override fun write(b: ByteArray,off: Int,len: Int){}}
         try {
@@ -82,7 +82,7 @@ class ProjectFiles(private val context: Context) {
             val seen=mutableSetOf<String>();var total=0L
             requireNotNull(context.contentResolver.openInputStream(uri)).use{input->ZipInputStream(BufferedInputStream(input)).use{zip->
                 while(true){val entry=zip.nextEntry?:break;val name=entry.name
-                    require(!entry.isDirectory&&(name=="project.json"||name.matches(Regex("audio/[A-Za-z0-9_-]{1,100}\\.wav")))&&seen.add(name)&&seen.size<=65){"Invalid or duplicate project archive entry."}
+                    require(!entry.isDirectory&&(name=="project.json"||name.matches(Regex("audio/[A-Za-z0-9_-]{1,100}\\.wav")))&&seen.add(name)&&seen.size<=ProjectLimits.ASSETS+1){"Invalid or duplicate project archive entry."}
                     val out=File(folder,name);out.parentFile?.mkdirs()
                     out.outputStream().use{total+=copy(zip,it,if(name=="project.json")ProjectCodec.MAX_JSON_BYTES.toLong() else minOf(MAX_MEDIA_BYTES,MAX_PROJECT_MEDIA_BYTES-total),cancel)}
                     require(total<=MAX_PROJECT_MEDIA_BYTES+ProjectCodec.MAX_JSON_BYTES){"Project archive is too large."};zip.closeEntry()

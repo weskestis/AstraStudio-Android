@@ -18,7 +18,7 @@ A track can host the existing synth or sampler/drum instrument, audio clips, eig
 | Sample layers | 4 per sampler/pad; up to 512 players within the shared voice pool |
 | Slices / saved instruments | 16 per source / 256 local presets |
 | Notes / automation points | 256 notes per clip; 64 points per each of four lanes |
-| Source assets | 64 |
+| Source assets | 1,024 independent project asset slots |
 | Imported source file | 2 GiB |
 | Source-frame total | 8 GiB stereo-float equivalent |
 | Active audio pages / resident data | 128 MiB; excludes DSP, UI, retained plans and export readers |
@@ -40,7 +40,7 @@ All effects and warp state are prepared off the callback. No allocation, free or
 
 Physical Xperia CPU, thermal endurance, storage latency and maximum sustained active DSP remain unmeasured. Use the device-rate playback engine and its CPU/xrun meters, and freeze demanding Arrangement tracks or bounce instrument phrases as needed. Offline master export may take longer than the song duration. Group buses, extra return buses, controller banking, effects/Session freeze and deeper device layering remain in the broader roadmap.
 
-Phase 12 freezes consume one of the same 64 asset slots per track. Originals and active caches count toward source storage, and unused caches release their active slots when unfrozen while files remain for Undo/recovery. See [freeze/recovery details](RELIABILITY.md).
+Phase 12 freezes consume one of the same 1,024 asset slots per track. Originals and active caches count toward source storage, and unused caches release their active slots when unfrozen while files remain for Undo/recovery. See [freeze/recovery details](RELIABILITY.md).
 
 See [validation evidence](VALIDATION.md) for the tested package and CI result.
 

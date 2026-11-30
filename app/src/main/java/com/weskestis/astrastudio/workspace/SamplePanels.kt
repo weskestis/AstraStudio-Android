@@ -132,14 +132,22 @@ import kotlin.math.roundToInt
         Text("Preview plays up to 10 seconds without track effects. Samples and collections travel with the saved project.",fontSize=12.sp,color=Muted)
         return
     }
-    Text("SAMPLES · ${s.project.assets.size}/64",color=Green,fontWeight=FontWeight.Bold)
+    Text("SAMPLES · ${s.project.assets.size}/${ProjectLimits.ASSETS}",color=Green,fontWeight=FontWeight.Bold)
     Tools{Action("Import samples",!s.busy,click=importFiles);Action("Install sound packs",!s.busy){library=true;importPack()};FilterChip(favorites,{favorites=!favorites},label={Text("★ Favorites")})}
     Text("Select multiple audio files. Install large packs in Sound packs. Mono/stereo WAV and formats supported by Android. 2 GiB per file; 8 GiB stereo-float-equivalent sources per project. Large samples stream through fixed audio pages.",fontSize=12.sp,color=Muted)
     OutlinedTextField(query,{query=it},label={Text("Search samples")},singleLine=true,modifier=Modifier.fillMaxWidth().testTag("Sample search"))
     Tools{FilterChip(group=="",{group=""},label={Text("All")});s.project.assets.map{it.group}.distinct().sorted().forEach{label->FilterChip(group==label,{group=label},label={Text(label.ifBlank{"Unsorted"})})}}
     val matches=s.project.assets.filter{(!favorites||it.favorite)&&(group.isEmpty()||it.group==group)&&it.name.contains(query,true)}
+    var page by rememberSaveable(query,favorites,group){mutableIntStateOf(0)}
+    val perPage=32
+    val pages=maxOf(1,(matches.size+perPage-1)/perPage)
     if(matches.isEmpty())Text("No samples match. Import sounds or load the starter kit from Drum rack.",modifier=Modifier.padding(vertical=16.dp),color=Muted)
-    matches.forEach{a->OutlinedButton({selected=a.id},modifier=Modifier.fillMaxWidth().heightIn(min=56.dp).testTag("Sample ${a.id}")){Column(Modifier.fillMaxWidth()){Text((if(a.favorite)"★ " else "")+a.name,maxLines=2);Text("${a.group} · ${number(a.frames.toDouble()/a.rate)} s",fontSize=11.sp,color=Muted)}}}
+    if(matches.size>perPage)Tools{
+        Action("Previous page",page>0){page--}
+        Text("Page ${page+1} / ${pages}",fontSize=12.sp,color=Muted)
+        Action("Next page",page+1<pages){page++}
+    }
+    matches.drop(page*perPage).take(perPage).forEach{a->OutlinedButton({selected=a.id},modifier=Modifier.fillMaxWidth().heightIn(min=56.dp).testTag("Sample ${a.id}")){Column(Modifier.fillMaxWidth()){Text((if(a.favorite)"★ " else "")+a.name,maxLines=2);Text("${a.group} · ${number(a.frames.toDouble()/a.rate)} s",fontSize=11.sp,color=Muted)}}}
 }
 
 @Composable internal fun ResamplePanel(s: StudioState,slot: Int,service: AudioService,browse: ()->Unit){

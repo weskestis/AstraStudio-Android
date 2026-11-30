@@ -13,7 +13,7 @@ data class SampleZone(
         pitch.toDouble(),gain.toDouble(),pan.toDouble(),attack.toDouble(),decay.toDouble(),sustain.toDouble(),release.toDouble(),
         if(reverse)1.0 else 0.0,if(loop)1.0 else 0.0,if(oneShot)1.0 else 0.0,choke.toDouble())
     fun valid(assets: List<AudioAsset>): Boolean {
-        if(asset !in -1..63||root !in 0..127||choke !in 0..8||first<0||last<0||loopFirst<0||loopLast<0)return false
+        if(asset !in -1 until ProjectLimits.ASSETS||root !in 0..127||choke !in 0..8||first<0||last<0||loopFirst<0||loopLast<0)return false
         if(!pitch.isFinite()||pitch !in -48f..48f||!gain.isFinite()||gain !in 0f..2f||!pan.isFinite()||pan !in -1f..1f||
             !attack.isFinite()||attack !in 0f..5f||!decay.isFinite()||decay !in .001f..30f||!sustain.isFinite()||sustain !in 0f..1f||!release.isFinite()||release !in .005f..10f)return false
         if(fadeIn<0||fadeOut<0||crossfade<0)return false

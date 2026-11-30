@@ -62,9 +62,9 @@ class InstrumentLibrary(private val root: File) {
         val created=mutableListOf<File>();val assets=d.project.assets.toMutableList();val mapping=mutableMapOf<Int,Int>()
         try{
             for(a in saved.project.assets){check(!cancel.get()){"Cancelled."};val expected=hashes.getValue(a.id);val prefix="preset_${expected.second}_"
-                val existing=assets.firstOrNull{it.file.startsWith(prefix)||it.file.startsWith("pack_${expected.second}_")}
+                val existing: AudioAsset? = null // Always copy the sound on instrument load; never link sample asset identities.
                 if(existing!=null){require(existing.rate==a.rate&&existing.frames==a.frames&&existing.cycle==a.cycle);mapping[a.id]=existing.id;continue}
-                val next=(0..63).firstOrNull{n->assets.none{it.id==n}}?:error("This instrument needs more free project source slots (maximum 64).")
+                val next=(0 until ProjectLimits.ASSETS).firstOrNull{n->assets.none{it.id==n}}?:error("This instrument needs more free project source slots (maximum ${ProjectLimits.ASSETS}).")
                 val out=File(audio,"$prefix${UUID.randomUUID().toString().replace("-","").take(16)}.wav");created+=out
                 require(audio.usableSpace>expected.first+16777216){"Not enough storage to load this instrument."}
                 require(copy(File(folder,a.file),out,cancel)==expected){"Saved instrument audio failed its integrity check."}
