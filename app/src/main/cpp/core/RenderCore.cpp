@@ -42,7 +42,7 @@ bool RenderCore::valid(const Command& c) noexcept {
         case CommandType::NoteOn:
             return c.note >= 0 && c.note <= 127 && c.noteId != 0 && c.value >= 0.0f && c.value <= 1.0f;
         case CommandType::NoteOff: return c.noteId != 0;
-        case CommandType::MasterGain: return c.value >= 0.0f && c.value <= 1.0f;
+        case CommandType::MasterGain: return c.value >= 0.0f && c.value <= 2.0f;
         case CommandType::TrackGain: return c.value >= 0.0f && c.value <= 2.0f;
         case CommandType::TrackPan: return c.value >= -1.0f && c.value <= 1.0f;
         case CommandType::TrackMute:
@@ -52,7 +52,7 @@ bool RenderCore::valid(const Command& c) noexcept {
         case CommandType::Tempo: return c.value >= 30.0f && c.value <= 300.0f;
         case CommandType::PatchSnapshot: return c.note >= 0 && c.note < kPatchSlots && c.frame == kImmediate;
         case CommandType::FxSnapshot: return c.note >= 0 && c.note < kFxSlots && c.frame == kImmediate;
-        case CommandType::LimiterDrive: return c.value >= 0 && c.value <= 24;
+        case CommandType::LimiterDrive: return c.value == -1.0f || (c.value >= 0 && c.value <= 24);
         case CommandType::LimiterRelease: return c.value >= 20 && c.value <= 500;
         case CommandType::MeterTrack: return c.value >= 0 && c.value <= kTrackCount && c.value == std::floor(c.value);
         case CommandType::ProjectSnapshot: return c.note>=0&&c.note<3&&c.frame==kImmediate;
@@ -266,7 +266,7 @@ void RenderCore::apply(const Command& c) noexcept {
             refreshAutomation(c.track);
             fxSlots_[c.note].busy.store(false,std::memory_order_release);
             break;
-        case CommandType::LimiterDrive: targetLimiterDrive_=fx::dbGain(c.value); break;
+        case CommandType::LimiterDrive: limiterBypass_=c.value == -1.0f;targetLimiterDrive_=limiterBypass_?1.f:fx::dbGain(c.value);if(limiterBypass_)limiter_.reset();break;
         case CommandType::LimiterRelease: limiter_.setRelease(c.value); break;
         case CommandType::MeterTrack: meterTrack_=static_cast<int>(c.value); break;
         case CommandType::ProjectSnapshot: {
@@ -412,7 +412,7 @@ void RenderCore::render(float* output, int32_t frames) noexcept {
         left *= master_*limiterDrive_;
         right *= master_*limiterDrive_;
         if (std::abs(left) > kCeiling || std::abs(right) > kCeiling) ++clipped_;
-        const auto limited=limiter_.tick({left,right});left=limited.l;right=limited.r;
+        const auto limited=limiterBypass_?fx::Stereo{left,right}:limiter_.tick({left,right});left=limited.l;right=limited.r;
         if(meterTrack_==kTrackCount)analyzer_.push(limited,kTrackCount);
         output[2 * i] = left;
         output[2 * i + 1] = right;
@@ -433,7 +433,7 @@ void RenderCore::publish(float left, float right) noexcept {
     for(int t=0;t<kTrackCount;++t){publishedReduction_[t].store(tracks_[t].effects.reduction(),std::memory_order_relaxed);
         const auto bands=tracks_[t].effects.bandMeters();
         for(int b=0;b<3;++b)publishedBands_[t*3+b].store(bands[b],std::memory_order_relaxed);}
-    publishedLimiter_.store(limiter_.reduction(),std::memory_order_relaxed);
+    publishedLimiter_.store(limiterBypass_?0.f:limiter_.reduction(),std::memory_order_relaxed);
     const auto seq=sequence_.snapshot();publishedMode_.store(seq.mode,std::memory_order_relaxed);
     for(int t=0;t<kTrackCount;++t){publishedClips_[t].store(seq.active[t],std::memory_order_relaxed);publishedQueued_[t].store(seq.queued[t],std::memory_order_relaxed);publishedPhase_[t].store(seq.phase[t],std::memory_order_relaxed);}
     uint32_t count = 0;
