@@ -67,7 +67,7 @@ public:
     void reclaimRetiredPlans()noexcept; // Serialized control thread only.
     project::Snapshot sequenceSnapshot() const noexcept;
     FxSnapshot effectsSnapshot() noexcept;
-    int outputLatencyFrames() const noexcept { return sourceTrack_>=0?0:fx::Rack::latency + limiter_.latency(); }
+    int outputLatencyFrames() const noexcept { return sourceTrack_>=0?0:fx::Rack::latency + (limiterBypass_?0:limiter_.latency()); }
     // Offline renderer only, before render begins: tap before insert effects/faders/sends/master.
     void sourceTrack(int track)noexcept{sourceTrack_=track;}
     void panic() noexcept { panic_.store(true, std::memory_order_release); }
@@ -144,7 +144,7 @@ private:
     fx::FixedDelay<fx::Rack::latency> clickDelay_;
     fx::Spectrum analyzer_;
     int meterTrack_{kTrackCount};
-    float limiterDrive_{1},targetLimiterDrive_{1};
+    float limiterDrive_{1},targetLimiterDrive_{1};bool limiterBypass_{false};
     std::array<std::atomic<float>,kTrackCount> publishedReduction_{};
     std::array<std::atomic<float>,kTrackCount*3> publishedBands_{};
     std::atomic<float> publishedLimiter_{0};
