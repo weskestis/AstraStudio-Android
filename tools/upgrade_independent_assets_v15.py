@@ -185,6 +185,19 @@ ktest='''    @Test fun asset1024CapacityAndBoundary() {
 patch('app/src/test/java/com/weskestis/astrastudio/project/CapacityTests.kt',
     ('    @Test fun trackFiftyHasEightIndependentClips()',ktest+'    @Test fun trackFiftyHasEightIndependentClips()'))
 
+# New-format unit tests: each preset load makes independent source copies;
+# project asset capacity is 1,024, not the previous 64.
+patch('app/src/test/java/com/weskestis/astrastudio/project/SamplingTests.kt',
+    ('@Test fun presetLoadDeduplicatesCopiesInSameProject()',
+     '@Test fun presetLoadCreatesIndependentCopiesInSameProject()'),
+    ('assertEquals(1,two.project.assets.size);assertEquals(1,audio.listFiles()!!.size);assertEquals(two.project.instruments[0],two.project.instruments[49])',
+     'assertEquals(2,two.project.assets.size);assertEquals(2,audio.listFiles()!!.size);assertNotEquals(two.project.instruments[0],two.project.instruments[49])'))
+patch('app/src/test/java/com/weskestis/astrastudio/project/StorageTests.kt',
+    ('val full=Project(assets=List(64){asset(it,1)})',
+     'val full=Project(assets=List(ProjectLimits.ASSETS){asset(it,1)})'),
+    ('full.copy(assets=full.assets+asset(64,1))',
+     'full.copy(assets=full.assets+asset(ProjectLimits.ASSETS,1))'))
+
 # Regenerate both native and Kotlin constants from the single schema.
 import subprocess
 subprocess.run(['python3','tools/generate_capacity_schema.py'],cwd=root,check=True)
