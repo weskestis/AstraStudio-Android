@@ -152,6 +152,19 @@ int main() {
         render(*core, buffer.data(), 256);
         check(core->snapshot().activeVoices == 0, "explicit panic clears polyphony");
     }
+    { // Verify RAW mode does not clamp the output or hide clipping.
+        auto core = std::make_unique<RenderCore>();
+        check(RenderCore::valid({CommandType::LimiterDrive,0,0,0,-1}), "RAW bypass control accepted");
+        check(!RenderCore::valid({CommandType::LimiterDrive,0,0,0,-2}), "invalid negative limiter drive rejected");
+        check(core->enqueue({CommandType::MasterGain,0,0,0,2}), "master 2x permitted");
+        check(core->enqueue({CommandType::LimiterDrive,0,0,0,-1}), "enable RAW bypass");
+        for(int i=1;i<=180;++i)core->enqueue(note(static_cast<uint32_t>(i),57));
+        render(*core,buffer.data(),4096);
+        float peak=0;for(float x:buffer)peak=std::max(peak,std::abs(x));
+        check(peak>1.f, "RAW samples greater than 0 dBFS preserved");
+        check(core->snapshot().clippedSamples>0,"RAW clipping meter active");
+        check(core->outputLatencyFrames()==fx::Rack::latency,"bypass removes limiter latency");
+    }
     {
         auto core = std::make_unique<RenderCore>();
         core->enqueue({CommandType::Tempo, 0, 0, 0, 120});
