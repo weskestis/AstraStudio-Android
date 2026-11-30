@@ -42,6 +42,11 @@ int main(){
         auto a=readSample(pcm.path,kSampleBudget),b=readSample(floating.path,kSampleBudget);check(a&&b&&magnitude(*a,55)>.1,"48 kHz source preserves bass pitch after conversion to 192 kHz");
         int lowBits=0;for(std::size_t i=0;i<a->stereo.size();++i){check(std::abs(a->stereo[i]-b->stereo[i])<=1.6/8388608,"PCM24 differs only by final quantization/dither");if((static_cast<int>(std::lrint(a->stereo[i]*8388608.0))&255)!=0)++lowBits;}
         check(lowBits>10000,"24-bit master retains precision beyond 16 bits");}
+    {Temp f;auto raw=m;raw[2]=-1.f;raw[1]=2.f;
+        check(renderWave(f.path,wire,samples,patches,effects,raw,192000,0,cancel,progress,true)==0,"192 kHz 32-bit float RAW WAV export");
+        header(f.path,192000,32,96000);
+        check(!RenderCore::valid({CommandType::LimiterDrive,0,0,0,-2}), "negative controls except RAW rejected");
+    }
     {Temp source,out;auto high=tone(192000,30000);{WaveWriter writer(source.path,192000,high->frames(),true);check(writer.write(high->stereo)&&writer.finish(),"high-rate streamed source fixture");}
         Samples streamed{};streamed[0]=readSample(source.path,kPlaybackBudget,true);check(streamed[0]&&streamed[0]->stream,"high-rate source uses bounded disk pages");
         check(renderWave(out.path,audioWire(high->frames()),streamed,patches,effects,m,192000,0,cancel,progress,false)==0,"192 kHz engine renders streamed source");
