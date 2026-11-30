@@ -68,7 +68,7 @@ patch(app+'project/InstrumentLibrary.kt',
     ('(0..63).firstOrNull','(0 until ProjectLimits.ASSETS).firstOrNull'),
     ('maximum 64).','maximum ${ProjectLimits.ASSETS}).'),
     ('val existing=assets.firstOrNull{it.file.startsWith(prefix)||it.file.startsWith("pack_${expected.second}_")}',
-     'val existing: AudioAsset?=null // Always copy the sound on instrument load; never link sample asset identities.'))
+     'val existing: AudioAsset? = null // Always copy the sound on instrument load; never link sample asset identities.'))
 
 patch(app+'audio/AudioService.kt',
     ('val id=(0..63).firstOrNull','val id=(0 until ProjectLimits.ASSETS).firstOrNull'),
@@ -83,9 +83,9 @@ patch(app+'audio/AudioService.kt',
     ('This project has 64 audio sources.','This project has ${ProjectLimits.ASSETS} audio sources.'),
     ('d.project.assets.size+16<=64','d.project.assets.size+16<=ProjectLimits.ASSETS'),
     ('val existing=d.project.assets.firstOrNull{it.file.startsWith(prefix)}',
-     'val existing: AudioAsset?=null; // Each pack assignment gets an independently editable asset.'),
+     'val existing: AudioAsset? = null; // Each pack assignment gets an independently editable asset.'),
     ('val existing=FactorySamples.names.map{name->d.project.assets.firstOrNull{it.group=="Astra starter kit"&&it.name==name}}',
-     'val existing: List<AudioAsset?>=List(FactorySamples.names.size){null} // Independent starter kit instance.'))
+     'val existing: List<AudioAsset?> = List(FactorySamples.names.size){null} // Independent starter kit instance.'))
 
 old_assign='''    fun assignSample(track: Int,pad: Int,asset: Int,layer: Int=0){if(track in 0 until ProjectLimits.TRACKS&&pad in -1..15)projectEdit{p->val a=p.asset(asset)?:error("Choose a sample.");p.instrument(track){i->i.editLayer(pad,layer){it.load(a)}.copy(mode=if(pad<0)1 else 2)}}}'''
 new_assign='''    /** Each assignment receives its own editable asset and audio filename.
