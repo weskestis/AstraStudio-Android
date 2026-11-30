@@ -231,10 +231,9 @@ fun StudioWorkspace(state: StudioState,service: AudioService,start: ()->Unit,rec
     Text("Sends follow track volume, mute and solo. "+if(t<16)"MIDI channel ${t+1} plays this track." else "Play this track with Keys, clips or Astra. USB MIDI channels address tracks 1–16.",color=Muted,fontSize=12.sp)
 }
 @Composable private fun MasterPanel(s: StudioState,service: AudioService){
-    ValueSlider("Master volume",s.master,0f..1f,change=service::master)
-    ValueSlider("Limiter drive dB",s.limiterDrive,0f..24f,change=service::limiterDrive)
-    ValueSlider("Limiter release ms",s.limiterRelease,20f..500f,true,service::limiterRelease)
-    Text("−0.1 dBFS ceiling · ${number(s.fxStats.limiterReduction.toDouble())} dB reduction",color=Green)
+    ValueSlider("Master volume",s.master,0f..2f,change=service::master)
+    Text("RAW floating master: no automatic limiter or normalization. 32-bit float export retains peaks above 0 dBFS.",color=Green)
+    Text("Hardware and PCM24 output can still clip. Watch the peak/clipping meters.",fontSize=12.sp,color=Muted)
     Tools{listOf("Fast" to 2,"Balanced" to 3,"Stable" to 4,"Large" to 8).forEach{(name,b)->FilterChip(s.bufferBursts==b,{service.buffer(b)},label={Text(name)})}}
     Text("${s.stats.sampleRate} Hz · ${if(s.stats.exclusive)"Exclusive" else "Shared / idle"} · ${s.stats.activeVoices}/128 voices\nBuffer ${number(s.stats.bufferMs.toDouble())} ms · xruns ${s.stats.xruns}\nQueue drops ${s.stats.droppedCommands} · late events ${s.stats.lateCommands}\nMIDI inputs ${s.midiDevices}",fontSize=13.sp)
     Text("Audio pages ${number(s.storage.audioBytes/1048576.0)} / 128 MiB · ${s.storage.streamed} streamed files\nSource audio ${number(s.storage.sourceBytes/1073741824.0)} / 8 GiB equivalent\nStream missed source frames ${s.storage.missedFrames} · read errors ${s.storage.readErrors}",fontSize=13.sp,modifier=Modifier.testTag("Storage stats"))
