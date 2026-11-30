@@ -121,7 +121,7 @@ data class Project(val name: String="Untitled",val numerator: Int=4,val denomina
 }
 data class ProjectDocument(val project: Project,val bpm: Float,val master: Float,val limiterDrive: Float,val limiterRelease: Float,
     val tracks: List<TrackControls>,val patches: List<SynthPatch>,val effects: List<FxConfig>) {
-    fun valid()=project.valid()&&bpm.isFinite()&&bpm in 30f..300f&&master.isFinite()&&master in 0f..1f&&limiterDrive.isFinite()&&limiterDrive in 0f..24f&&limiterRelease.isFinite()&&limiterRelease in 20f..500f&&tracks.size==ProjectLimits.TRACKS&&patches.size==ProjectLimits.TRACKS&&effects.size==ProjectLimits.TRACKS&&tracks.all{
+    fun valid()=project.valid()&&bpm.isFinite()&&bpm in 30f..300f&&master.isFinite()&&master in 0f..2f&&limiterDrive.isFinite()&&(limiterDrive==-1f||limiterDrive in 0f..24f)&&limiterRelease.isFinite()&&limiterRelease in 20f..500f&&tracks.size==ProjectLimits.TRACKS&&patches.size==ProjectLimits.TRACKS&&effects.size==ProjectLimits.TRACKS&&tracks.all{
         it.gain.isFinite()&&it.gain in 0f..2f&&it.pan.isFinite()&&it.pan in -1f..1f&&it.sendA.isFinite()&&it.sendA in 0f..1f&&it.sendB.isFinite()&&it.sendB in 0f..1f&&it.name.length<=32}
     fun mixWire()=(listOf(bpm,master,limiterDrive,limiterRelease)+tracks.flatMap{listOf(it.gain,it.pan,if(it.mute)1f else 0f,if(it.solo)1f else 0f,it.sendA,it.sendB)}).toFloatArray()
 }
