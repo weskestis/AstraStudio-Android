@@ -10,7 +10,7 @@ int renderWave(const char* path,std::span<const double> wire,const Samples& samp
     if(sourceTrack< -1||sourceTrack>=kTracks)return 1;
     if(std::find(kExportRates.begin(),kExportRates.end(),rate)==kExportRates.end()||!std::isfinite(tail)||tail<0||tail>30||wire.size()<9)return 1;
     for(float x:mix)if(!std::isfinite(x))return 1;
-    if(mix[0]<30||mix[0]>300||mix[1]<0||mix[1]>1||mix[2]<0||mix[2]>24||mix[3]<20||mix[3]>500)return 1;
+    if(mix[0]<30||mix[0]>300||mix[1]<0||mix[1]>2||mix[2]<-1||mix[2]>24||mix[3]<20||mix[3]>500)return 1;
     Samples readable;for(std::size_t i=0;i<samples.size();++i){readable[i]=offlineSample(samples[i]);if(samples[i]&&!readable[i])return 2;}
     std::vector<double> arrangement(wire.begin(),wire.end());arrangement[1]=1;arrangement[4]=0;
     auto plan=decodePlan(arrangement,readable);if(!plan||plan->endBeat()<=0)return 1;
