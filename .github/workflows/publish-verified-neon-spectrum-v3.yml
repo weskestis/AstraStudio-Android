@@ -10,7 +10,40 @@ env:
   MASTER: Neon_Cathedral_Expanse_4K60_Original_5.0.mp4
   OUT: Neon_Cathedral_Live_Spectrum_V3_4K60_Original_5.0.mp4
 jobs:
+  existing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    outputs:
+      verified: ${{ steps.release.outputs.verified }}
+    steps:
+      - name: Verify and publish the uploaded master
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: neon-cathedral-live-spectrum-v3
+          EXPECTED: 7db5111c7f54499f4348bff7373d07a61b78b1ab1b13f7299cd196792395bb70
+        run: |
+          set -euo pipefail
+          if ! endpoint=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json apiUrl --jq .apiUrl); then
+            echo 'verified=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api "$endpoint/assets" > assets.json
+          if ! jq -e --arg name "$OUT" --arg digest "sha256:$EXPECTED" 'any(.[]; .name == $name and .digest == $digest and .state == "uploaded" and .size == 2067418051)' assets.json >/dev/null; then
+            echo 'verified=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # The source render already checked every video PTS and both audio streams.
+          # Use the digest from that check, then verify the full anonymous download.
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$OUT" -o "$OUT"
+          echo "$EXPECTED  $OUT" | sha256sum -c -
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
   deliver:
+    needs: existing
+    if: needs.existing.outputs.verified != 'true'
     runs-on: ubuntu-latest
     container: debian:trixie-slim
     timeout-minutes: 30
@@ -49,7 +82,7 @@ jobs:
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$OUT"; then
             gh release upload "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY"
           fi
-          release_id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          release_id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json apiUrl --jq ' .apiUrl | split("/") | last')
           gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" > assets.json
           python3 -c 'import json,os,pathlib; assets=json.load(open("assets.json")); p=pathlib.Path(os.environ["OUT"]); expected=pathlib.Path("digest.txt").read_text().split()[0]; assert len(assets)==1 and assets[0]["name"]==p.name and assets[0]["size"]==p.stat().st_size and assets[0]["state"]=="uploaded" and assets[0]["digest"]=="sha256:"+expected'
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
