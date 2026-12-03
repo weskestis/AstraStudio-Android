@@ -1,0 +1,114 @@
+name: Render Neon Cathedral Expanse Reactive V2
+on:
+  push:
+    branches: [render/neon-expanse-reactive-v2]
+    paths: ['.github/workflows/neon-expanse-reactive-v2.yml', 'tools/expanse-reactive/**']
+permissions:
+  contents: read
+env:
+  SOURCE_URL: https://github.com/weskestis/AstraStudio-Android/releases/download/neon-cathedral-expanse-4k60
+  MASTER: Neon_Cathedral_Expanse_4K60_Original_5.0.mp4
+  PHONE: Neon_Cathedral_Expanse_4K60_Ultrawide.mp4
+  OUT: Neon_Cathedral_Expanse_Reactive_V2_4K60_Original_5.0.mp4
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    container: debian:trixie-slim
+    timeout-minutes: 20
+    steps:
+      - name: Install media tools
+        run: |
+          apt-get -qq update
+          DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends ca-certificates curl git ffmpeg python3-numpy python3-scipy > /dev/null
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Analyze original multichannel audio
+        run: |
+          curl -fsSL --retry 4 "$SOURCE_URL/$MASTER" -o master.mp4
+          echo '265be34616ac7d41977700ed31bb4ce1e9ec7266186ed0cb1aa2cd3c53151664  master.mp4' | sha256sum -c -
+          ffmpeg -v error -i master.mp4 -map 0:a:0 -ar 24000 -c:a pcm_f32le -f f32le audio.f32
+          OPENBLAS_NUM_THREADS=1 python3 tools/expanse-reactive/analyze.py audio.f32 controls.f32
+      - uses: actions/upload-artifact@v4
+        with:
+          name: controls
+          path: controls.f32
+          retention-days: 2
+  render:
+    needs: analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        piece: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: controls
+      - name: Render native 4K60 frames
+        env:
+          PIECE: ${{ matrix.piece }}
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get -qq update
+            sudo apt-get -qq install -y --no-install-recommends ffmpeg > /dev/null
+          fi
+          curl -fsSL --retry 4 "$SOURCE_URL/$PHONE" -o source.mp4
+          echo 'aae3a969616c4697ceb669d3b88c4975b922839f6b861ce2a69c6b67e2ebe7f2  source.mp4' | sha256sum -c -
+          g++ -std=c++17 -fopenmp -O3 -march=native tools/expanse-reactive/morph.cpp -o morph
+          start=$((PIECE*1440))
+          frames=$((22016-start))
+          if ((frames>1440)); then frames=1440; fi
+          printf -v file 'part-%02d.mp4' "$PIECE"
+          OMP_NUM_THREADS=2 python3 tools/expanse-reactive/render.py source.mp4 controls.f32 ./morph "$start" "$frames" "$file"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: piece-${{ matrix.piece }}
+          path: part-*.mp4
+          compression-level: 0
+          retention-days: 2
+  deliver:
+    needs: render
+    runs-on: ubuntu-latest
+    container: debian:trixie-slim
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Install media tools
+        run: |
+          apt-get -qq update
+          DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends ca-certificates curl ffmpeg git gh python3 > /dev/null
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: piece-*
+          path: pieces
+          merge-multiple: true
+      - name: Assemble master and verify frame timing and both audio tracks
+        run: |
+          curl -fsSL --retry 4 "$SOURCE_URL/$MASTER" -o master.mp4
+          echo '265be34616ac7d41977700ed31bb4ce1e9ec7266186ed0cb1aa2cd3c53151664  master.mp4' | sha256sum -c -
+          python3 tools/expanse-reactive/assemble.py pieces master.mp4 "$OUT"
+      - name: Publish and verify master
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: neon-cathedral-expanse-reactive-v2
+        run: |
+          set -eu
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --latest=false --title 'Neon Cathedral — Expanse Reactive V2' --notes 'Full-length 3840 × 1644, 60 fps Expanse visualizer. Bass attacks launch pressure waves, bass timbre bends the scene, and snare accents pull it back. The default audio is the original 192 kHz, 32-bit float 5.0 master. A stereo track is included.'
+          gh release upload "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY"
+          release_id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" > assets.json
+          python3 -c 'import json,os,pathlib; assets=json.load(open("assets.json")); p=pathlib.Path(os.environ["OUT"]); expected=pathlib.Path("digest.txt").read_text().split()[0]; assert len(assets)==1 and assets[0]["name"]==p.name and assets[0]["size"]==p.stat().st_size and assets[0]["state"]=="uploaded" and assets[0]["digest"]=="sha256:"+expected'
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          mkdir public
+          curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$OUT" -o "public/$OUT"
+          (cd public && sha256sum -c ../digest.txt)
