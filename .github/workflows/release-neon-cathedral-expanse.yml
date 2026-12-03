@@ -1,0 +1,154 @@
+name: Release Neon Cathedral Expanse
+on:
+  push:
+    branches: ["publish/neon-cathedral-expanse-4k60"]
+permissions:
+  contents: write
+concurrency:
+  group: neon-cathedral-expanse-4k60-publication
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Assemble, verify and publish the MP4
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import concurrent.futures, hashlib, json, os, re, shutil, subprocess, time
+          from pathlib import Path
+
+          REPO = 'weskestis/AstraStudio-Android'
+          BRANCH = 'publish/neon-cathedral-expanse-4k60'
+          TAG = 'neon-cathedral-expanse-4k60'
+          FILENAME = 'Neon_Cathedral_Expanse_4K60_Ultrawide.mp4'
+          SIZE = 457215155
+          DIGEST = 'aae3a969616c4697ceb669d3b88c4975b922839f6b861ce2a69c6b67e2ebe7f2'
+
+          def validate_manifest(chunks):
+              if not isinstance(chunks, list) or not chunks:
+                  raise ValueError("Expected an ordered, nonempty list of Git blobs")
+              for item in chunks:
+                  if (not isinstance(item, dict) or set(item) != {"sha", "bytes"}
+                          or not isinstance(item["sha"], str) or not re.fullmatch("[0-9a-f]{40}", item["sha"])
+                          or type(item["bytes"]) is not int or not 0 < item["bytes"] <= 100 * 1024**2):
+                      raise ValueError(f"Invalid Git blob descriptor: {item!r}")
+              if sum(item["bytes"] for item in chunks) != SIZE:
+                  raise ValueError("Blob sizes do not add up to the verified MP4 length")
+
+          def verify_mp4(path):
+              if path.stat().st_size != SIZE:
+                  raise ValueError(f"Wrong MP4 length: {path}")
+              with path.open("rb") as stream:
+                  if hashlib.file_digest(stream, "sha256").hexdigest() != DIGEST:
+                      raise ValueError(f"Wrong MP4 SHA-256: {path}")
+
+          def stage_chunk(index_and_item):
+              index, item = index_and_item
+              sha, size = item["sha"], item["bytes"]
+              target = Path("parts") / str(index)
+              url = f"https://api.github.com/repos/{REPO}/git/blobs/{sha}"
+              subprocess.run([
+                  "curl", "-fsSL", "--retry", "5", "--retry-all-errors", "--max-time", "180",
+                  "-H", "Accept: application/vnd.github.raw+json", "-H", "Authorization: Bearer " + os.environ["GH_TOKEN"],
+                  "-o", str(target), url,
+              ], check=True)
+              if target.stat().st_size != size:
+                  raise ValueError(f"Wrong blob length for chunk {index}")
+              digest = hashlib.sha1(f"blob {size}\0".encode())
+              with target.open("rb") as stream:
+                  while data := stream.read(1024 * 1024):
+                      digest.update(data)
+              if digest.hexdigest() != sha:
+                  raise ValueError(f"Wrong Git object for chunk {index}")
+              return target
+
+          def release_view():
+              result = subprocess.run([
+                  "gh", "release", "view", TAG, "--repo", REPO, "--json", "isDraft,databaseId,tagName",
+              ], capture_output=True, text=True)
+              if result.returncode == 0:
+                  state = json.loads(result.stdout)
+                  if state["tagName"] != TAG:
+                      raise ValueError("Unexpected release tag")
+                  release_id = int(state["databaseId"])
+                  asset_json = subprocess.check_output(["gh", "api", f"repos/{REPO}/releases/{release_id}/assets"])
+                  state["assets"] = json.loads(asset_json)
+                  return state
+              if "release not found" in result.stderr.lower() or "http 404" in result.stderr.lower():
+                  return None
+              raise RuntimeError(result.stderr.strip())
+
+          def check_assets(assets):
+              if len(assets) != 1 or assets[0]["name"] != FILENAME:
+                  raise ValueError("Expected exactly the requested MP4 in this release")
+              asset = assets[0]
+              if asset["digest"] != "sha256:" + DIGEST or asset["size"] != SIZE or asset["state"].lower() != "uploaded":
+                  raise ValueError("Existing remote asset differs from the verified MP4")
+              return asset
+
+          def publish(path):
+              def gh(*args):
+                  return subprocess.check_output(["gh", "release", *args, "--repo", REPO], text=True).strip()
+
+              state = release_view()
+              if state is None:
+                  default = subprocess.check_output(["gh", "api", f"repos/{REPO}", "--jq", ".default_branch"], text=True).strip()
+                  commit = subprocess.check_output(["gh", "api", f"repos/{REPO}/commits/{default}", "--jq", ".sha"], text=True).strip()
+                  if not re.fullmatch("[a-f0-9]{40}", commit):
+                      raise ValueError("Invalid release target commit")
+                  gh("create", TAG, "--draft", "--latest=false", "--target", commit, "--title", "Neon Cathedral — Expanse",
+                     "--notes", "Full-length 4K60 ultrawide music visualizer. The MP4 includes stereo and 5.0 surround audio.")
+                  state = release_view()
+              if state["assets"]:
+                  check_assets(state["assets"])
+              elif state["isDraft"]:
+                  gh("upload", TAG, str(path))
+                  check_assets(release_view()["assets"])
+              else:
+                  raise ValueError("An existing public release has no matching asset")
+              if state["isDraft"]:
+                  gh("edit", TAG, "--draft=false", "--prerelease=false", "--latest=false")
+
+          def verify_public():
+              url = f"https://api.github.com/repos/{REPO}/releases/tags/{TAG}"
+              for attempt in range(8):
+                  result = subprocess.run(["curl", "-fsSL", f"{url}?verify={time.time_ns()}"], capture_output=True)
+                  if not result.returncode:
+                      state = json.loads(result.stdout)
+                      if not state["draft"] and state["tag_name"] == TAG:
+                          break
+                  if attempt == 7:
+                      raise RuntimeError("Signed-out release verification failed")
+                  time.sleep(5)
+              asset = check_assets(state["assets"])
+              download = asset["browser_download_url"]
+              if download != f"https://github.com/{REPO}/releases/download/{TAG}/{FILENAME}":
+                  raise ValueError("Unexpected public download URL")
+              public_copy = Path("public-check.mp4")
+              subprocess.run(["curl", "-fsSL", "--retry", "4", "--retry-all-errors", "--max-time", "600",
+                              "-o", str(public_copy), download + "?verify=" + str(time.time_ns())], check=True)
+              verify_mp4(public_copy)
+              print(f"Verified complete signed-out download: {download} ({SIZE} bytes; SHA-256 {DIGEST})", flush=True)
+
+          def deliver(chunks):
+              if os.environ["GITHUB_REPOSITORY"] != REPO or os.environ["GITHUB_REF"] != "refs/heads/" + BRANCH:
+                  raise ValueError("Unexpected release repository or branch")
+              validate_manifest(chunks)
+              Path("parts").mkdir()
+              path = Path(FILENAME)
+              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as executor, path.open("wb") as out:
+                  for part in executor.map(stage_chunk, enumerate(chunks)):
+                      with part.open("rb") as stream:
+                          shutil.copyfileobj(stream, out, 1024 * 1024)
+                      part.unlink()
+              verify_mp4(path)
+              publish(path)
+              verify_public()
+
+          deliver([{"sha":"c65e04860a978d13df30e9876becd8f9614129ce","bytes":2700000},{"sha":"4c149e9e8c252584fd2c2a0e421b329d56ef146d","bytes":2700000},{"sha":"a75b3a9850b3616e2da9165f6650550cb2a16b8e","bytes":2700000},{"sha":"070ac6033373a878fafb75d07bc66d1a5ee43f96","bytes":2700000},{"sha":"067b134e6168ba83a34d5f7ef4e01a9b676f39d0","bytes":2700000},{"sha":"2bd8169eaea7803fae8b5814dd839510c1d0289d","bytes":2700000},{"sha":"abdc7949de83b10089dde434fae7577a7aeeedbf","bytes":2700000},{"sha":"bb5eac30a130bff92a09aef677f451342c90f981","bytes":2700000},{"sha":"babd3e40e1d1cc7174c59898ba643137f618c491","bytes":2700000},{"sha":"b56aabebbfe62f9d53f63575aba6329deae41672","bytes":2700000},{"sha":"701af1d0daa5f7e6e3128645ad5a5650aab7a65a","bytes":2700000},{"sha":"873cdd774fdf6420f3f97cc0b4e64be1e6928426","bytes":2700000},{"sha":"fae2e67dff9ca271ac23db31ceec8862422bad08","bytes":2700000},{"sha":"49c2917931f8d87b777d72c9ce566a24ef384eca","bytes":2700000},{"sha":"49b5cc1747d70c3bf09cdae82ccf888c193579b5","bytes":2700000},{"sha":"53965ef310c167e0e70a5d21c91b8d91d3fc12d6","bytes":2700000},{"sha":"02b71566a3663f8dbf48ec6d4af5fea8a5652736","bytes":2700000},{"sha":"2ee7238cd3306d488ae73d782032fe86b2ce9f5c","bytes":2700000},{"sha":"4812d5c620d39848c4789db5f5de786f8d679142","bytes":2700000},{"sha":"9815e2cf1718928954d07dc30abc26654ccc6fac","bytes":2700000},{"sha":"3d4ed9034362a61c6bdedf61aadeab8f5c2ac6c5","bytes":2700000},{"sha":"83449e95689927c89b3b53afffff7fa5a69b001a","bytes":2700000},{"sha":"73d4d740f6b99eb97fd8e6a1fc0e86abf37f7355","bytes":2700000},{"sha":"fa75e6075e9a5e80a045eaf2a75ac53a7da62d48","bytes":2700000},{"sha":"8071d7c23247f642642ec7004abdd99dd06096b1","bytes":2700000},{"sha":"e1efd9c5f9dc4f23396299452800fe6ae49f09cd","bytes":2700000},{"sha":"1f3cfdf69bb11ce92358b7c677920006a70dcf5f","bytes":2700000},{"sha":"1cc8470cf76c55b29d9091993eb3d56ca742b728","bytes":2700000},{"sha":"89fce5a24dc5203565b8b60429ffa8085586b077","bytes":2700000},{"sha":"25d030c1a60411c2f1872ea2bb6e6c76c0eb0fb1","bytes":2700000},{"sha":"5006bc9eae903b9bb4d3e29fdfb3b6911553f0bd","bytes":2700000},{"sha":"dc84a76f815b84bea59ff01e2c74e126ee3ab0fc","bytes":2700000},{"sha":"b10e6a2eef522f071c419f314364c53bf24e5cc4","bytes":2700000},{"sha":"6286e3b33cacf33dc2fb840606ea9d5fbf0a46f3","bytes":2700000},{"sha":"14dea5397d8636bfeba9a6c785668f4bfdb21b52","bytes":2700000},{"sha":"92fd4ff782eac38bee7301d622f2b079aa92092f","bytes":2700000},{"sha":"a9e1c9c09e911a3db44ef7062426f3bc3f688352","bytes":2700000},{"sha":"dbf9fdf6dd0f7a6ba889eaae7c8e879796f0bab6","bytes":2700000},{"sha":"68605b930f44cf4db0cae158649b71c6897d5c3d","bytes":2700000},{"sha":"9b1203f038ca862de2febe405055d19ecba65b72","bytes":2700000},{"sha":"d4bf9b515b234b66ac9c85d6fc616abc25ff782d","bytes":2700000},{"sha":"05b961e4a5821c9ad5fc47659d1d3931cfb17b38","bytes":2700000},{"sha":"a78bfe2df288314d470f76e463c15fddc33720eb","bytes":2700000},{"sha":"3ef9b2f073bca25a58423351b4f31fbcb6642f39","bytes":2700000},{"sha":"83930458c73b6131beaec06f424d3eeaf84fde56","bytes":2700000},{"sha":"59490be69356b14bdba2b5f1b1dcb60d65d8ea77","bytes":2700000},{"sha":"8103927ac589f8f4b77d9f5b22865e9818e18cf1","bytes":2700000},{"sha":"a48ce298569fc86b73be8defdaadd339d98c2674","bytes":2700000},{"sha":"ccd44db2f4fe3d853fed72a9eeadf5c59d8e90d1","bytes":2700000},{"sha":"1897536e17829ae8ac8d3ff0b69738e8e1fee75c","bytes":2700000},{"sha":"162f8131eb685fb83bf7b14a62d4133d0b6b7c9a","bytes":2700000},{"sha":"1433afa11d549fd412b2125e60a2506b74d6e1a1","bytes":2700000},{"sha":"9ba4cdb4c6bf4f5f4e2b702cf86f53e7c8f8e33a","bytes":2700000},{"sha":"d0376e4bcb559184d53e4e14b95f24eb26519c85","bytes":2700000},{"sha":"3c5a76948a925d04c9d1061696f746898ca9d984","bytes":2700000},{"sha":"f351ab39138515dd56ab8cd8c5c04513d576b578","bytes":2700000},{"sha":"27bdb959226fbc9a22209f2b7718e6608e2b0ffc","bytes":2700000},{"sha":"9cb4a265539e39615489e75142eabeea6852c8ce","bytes":2700000},{"sha":"0dc4a89983427a980f5aec3365e04b7798d4e852","bytes":2700000},{"sha":"98f30c157ff763ee91ef00a279a08905f94d0ad6","bytes":2700000},{"sha":"04af42401bad6dbffbcdb99a6771607d402ecade","bytes":2700000},{"sha":"a68661df7a37838d2fa4808ac11102a6bea9f70f","bytes":2700000},{"sha":"b278ef47739171704bb68fd466efd55772c517f0","bytes":2700000},{"sha":"e458e9ce0c3fa4fd884ecbd62a624305f5ae89f6","bytes":2700000},{"sha":"d96aaec005612a52af418eb4e58e17e9722d960c","bytes":2700000},{"sha":"a685965f572fadf7c19cc2a67f94523c8b8bba1f","bytes":2700000},{"sha":"cc48500bda3d2c85b58f9b5d4d4f94f118a5ba3d","bytes":2700000},{"sha":"6a8d7050d3adcadb847006cb67231694b352e39c","bytes":2700000},{"sha":"e322e2e26328a38cd3e121597d6e9802666282b3","bytes":2700000},{"sha":"782a44c035808436e840ceca7762a132d792fe91","bytes":2700000},{"sha":"093945b73005c0ae00a53d550ff81205deb25b55","bytes":2700000},{"sha":"45590406a14f701d3d339606185bb00b488f960f","bytes":2700000},{"sha":"05919fb871f5f559d5c4479021deee79eb2f2240","bytes":2700000},{"sha":"2cbe1c571f673428e62b0db6f15b90f753e6be3a","bytes":2700000},{"sha":"f9b72a5db43482430a9a43350c409c50b04a2216","bytes":2700000},{"sha":"70363a5efe6b6e2e0bd02e5ae2368c6e0c95415e","bytes":2700000},{"sha":"fb739ae35059e3c379a55f871a9ee11f809564b8","bytes":2700000},{"sha":"d4fa2e3ebf2b7f6fd8a0403560ce78356522ac85","bytes":2700000},{"sha":"4d10bb6f858891570881fb015dde832b3a69e05a","bytes":2700000},{"sha":"283066763cd4b3754c2c7b7a3b1f0c7e9bace495","bytes":2700000},{"sha":"c91707e1897568a738fa1791f6d2cdcde3486b58","bytes":2700000},{"sha":"5f31544be42eadfb9260ed68181b472fa98e1f03","bytes":2700000},{"sha":"e3e6faf29e5d4a290dfa5821aa8a3ab0efd82b68","bytes":2700000},{"sha":"6cee6c08baa563e4d188a4a0f4a9b6b4b487f253","bytes":2700000},{"sha":"ecabfa561fc602d768d1b588efc3a874b566e024","bytes":2700000},{"sha":"ee1fc9811f103d13fa6b7a3d90889c8cca7e438f","bytes":2700000},{"sha":"5208866ac71f7eaed0a7df9e19397891df538896","bytes":2700000},{"sha":"7de2ed55fb9856e4fcb3deff27c32cb0ab20a4a4","bytes":2700000},{"sha":"0436e35f6605e91b3fa08130650a5ad2204e0b7d","bytes":2700000},{"sha":"8df82af1b8fc1f87ddbb076ef685b01e0fbacb24","bytes":2700000},{"sha":"a7cf1d3809a8bca2a599c19ac1b5d1dafeffbe6b","bytes":2700000},{"sha":"9c15a6628ac1adec0d8361f3a4f27f483edaa5fb","bytes":2700000},{"sha":"5955aba8957dc389324bf24db643caab373e8af2","bytes":2700000},{"sha":"ae1686ccac9f39be496dfaa675cac1e9d7f8994c","bytes":2700000},{"sha":"6249e413d597bc17c2169ac0563bcb2a6d7e1a96","bytes":2700000},{"sha":"e0c991896fc13eae2f9e60cd44b27c060914200b","bytes":2700000},{"sha":"61931aaace74cf3c7f00eb6dd4df3eefa88f48a2","bytes":2700000},{"sha":"5d02111d87ac8a5520d149cca697a11c1d56423b","bytes":2700000},{"sha":"7bfdbed8f5234195420abe8fb58c29531af5a9e4","bytes":2700000},{"sha":"e52ec832e687fd12f0523c275dc3862f637f01aa","bytes":2700000},{"sha":"01b655b8eeeb159c6dd29960f4f3964f287aa28f","bytes":2700000},{"sha":"387b4c640b79d2dc721815563c575f6853f202b1","bytes":2700000},{"sha":"e0e8f2c69c2419d992b835facdb0d0b548fd1f83","bytes":2700000},{"sha":"4ff04a4d64a8f2f369d545acf36db0e1a1fee2db","bytes":2700000},{"sha":"709f8c355632a6a5d44b7e001093ceac5b7e5d5c","bytes":2700000},{"sha":"5a8bfd7dd958d8f54dc6030c9744150ff22fa09c","bytes":2700000},{"sha":"f3f5b1d5b5ec3b9df661c62ca2752a7df5d2e1ba","bytes":2700000},{"sha":"d0ceb9fcfef3ec369b3ed1edd2ca45de96948567","bytes":2700000},{"sha":"bb4c8967e2bd1193722e14b03c80972b18374b78","bytes":2700000},{"sha":"0a8c41a89c65ba134e5c26dc17bc59c015c88283","bytes":2700000},{"sha":"9b4dc1ca95f9303386bbf6658b4f7acb67c478a8","bytes":2700000},{"sha":"83f41981e10dd0852314c87354d746dfa0a9f567","bytes":2700000},{"sha":"e1b9ed575b709fa82887044dfbab1282e5c8275e","bytes":2700000},{"sha":"7f9e4ea7bd076bc23fd70569f6ae5b106eacf374","bytes":2700000},{"sha":"b5517932eab125b40c0ff24fe17fd353b34c89e6","bytes":2700000},{"sha":"4b2de2c2a5b44aaed5949162f34aa62ce65480ab","bytes":2700000},{"sha":"34bdb29b2e877383fb03363b5f7bfc394f1a83f0","bytes":2700000},{"sha":"4365f1fbba998fc32885a155cb0d10e8d07fa2b2","bytes":2700000},{"sha":"903c7b82b57cb4120b97e262b5c5841fe93c98ff","bytes":2700000},{"sha":"5b9c1cdbc33de2fa910bde163bc45b4bd65847dd","bytes":2700000},{"sha":"c14ba8d49d23f5fbf538ca046ab483748c4bad1d","bytes":2700000},{"sha":"17255bf25a11fad1e5cb2a45f6b2a6da4f4c409d","bytes":2700000},{"sha":"c8620cb262cb63b3d080f08485212c4b1e647e65","bytes":2700000},{"sha":"c83b21385e8277dcc8905884e5041a20f3740cd6","bytes":2700000},{"sha":"4a14251c88fea058b22faf7b5b6eb2d83243b090","bytes":2700000},{"sha":"2e75f980137e58f0013552ef650c3f332887fdab","bytes":2700000},{"sha":"e2c3e6ccd0ad7b202b6343d0e33e68862508da18","bytes":2700000},{"sha":"f1a69c21bd2abb0cbc68bd038b1a3586f44576e3","bytes":2700000},{"sha":"b11f924746c0941e200803b8fac723e704b55f34","bytes":2700000},{"sha":"fe48a251030da5f04e51f216cef1a3041d59a1e5","bytes":2700000},{"sha":"3461666fdd6cf2d3167aa13a62d2fed3ea756860","bytes":2700000},{"sha":"918603b064f46b0857f09da121f6766c9bc64a60","bytes":2700000},{"sha":"b44d4571eeb4a7632531ab33958a71407dc38226","bytes":2700000},{"sha":"76c8e3e9bd0aa4db6b6ac31d011c047dbd26d20c","bytes":2700000},{"sha":"c008ebedbb3fd224c2a50c784ee884892d093bb8","bytes":2700000},{"sha":"10a14c7362266bbb4870612bf2369ddb749e3d81","bytes":2700000},{"sha":"b9760bdc9ba81a0d11a35ad31fadfea4860bbeb8","bytes":2700000},{"sha":"5f9fe0575a77d2951c74fd63513b8d04842db0fb","bytes":2700000},{"sha":"c6f7c92d7782ce052e3df2a97b17f69b6844c4d1","bytes":2700000},{"sha":"81c7e7d81640693ec791afb48fcfc17189c9eef4","bytes":2700000},{"sha":"1130a031d994ab5aa4bda180fb0c2b872a5ab1fb","bytes":2700000},{"sha":"87323a8262d761289ab1e769c85721b610c9e5a5","bytes":2700000},{"sha":"aad2f77ecb85d5758aac9b6913fa604f519ac35d","bytes":2700000},{"sha":"aaa53765397f595ae15bb7f7f0376ee6dd8865ea","bytes":2700000},{"sha":"f788da86e6834818bfb7b28d3110a6ec88f09f4b","bytes":2700000},{"sha":"0320e3f84ae2d1f7bb81042138812cee16698460","bytes":2700000},{"sha":"b99eddc08ee36bb1b2fa909a0f1a7d2edcc277db","bytes":2700000},{"sha":"8e891e84b3322fb672654a5e5c0aec08c2a376f0","bytes":2700000},{"sha":"e5243767cd478f6c5111ec7d36c5bd0af0999bd2","bytes":2700000},{"sha":"636ea824a656b2ddd81ff68cdd21e6e33b75187f","bytes":2700000},{"sha":"bfcbd005b7a34ed3e83f374944585a83a64ce0dc","bytes":2700000},{"sha":"73e9d11d3644a651a62957de6d18ab89ee04ed67","bytes":2700000},{"sha":"81f94b18b3bd6e53fc6ed22403b83568133921d0","bytes":2700000},{"sha":"253919d3be700dba0112604d0cb26c4465d1983e","bytes":2700000},{"sha":"7ed1840fc6a1f42184c1f29ce107a259fa0b8ec2","bytes":2700000},{"sha":"dfb3405d7c6f8cb565bcd0b4f8545cc058b747dd","bytes":2700000},{"sha":"b540dac3d41f619c210906d763fdaaa2c5b53ccb","bytes":2700000},{"sha":"2e6d7e83923bbedba563ace57ec9acddbfb17142","bytes":2700000},{"sha":"a19b724832db262d5bb4ed1d7d5300a39339db12","bytes":2700000},{"sha":"89dee0cafbddb021badef9154b8a56f9d88a5ac0","bytes":2700000},{"sha":"712ba83085f2b7b69eb8b9c90b53414ca8200beb","bytes":2700000},{"sha":"6c4b5533e93814fb81598f9faec454209a268ddd","bytes":2700000},{"sha":"f6b46f9417dad2ec68a678047889c0259cdd4d05","bytes":2700000},{"sha":"01f6c764fa322cba86c0c3fdbbf827e581048d28","bytes":2700000},{"sha":"a1fdce52c671ea70056aaa5a47d34fd6ae61295f","bytes":2700000},{"sha":"a5435b78fab0468a7c2be726540a8ee55e045943","bytes":2700000},{"sha":"5e90383ea2a50c76f1e4a40798ea9c7562851481","bytes":2700000},{"sha":"574bea12ad4d9f4a6aefa939fc9c63b44d62c407","bytes":2700000},{"sha":"a951f469fbe909099398befc6dffc4ef98557f39","bytes":2700000},{"sha":"631a71dd6d31f6c1936b4aa90c610618709e5ce5","bytes":915155}])
+          PYTHON
