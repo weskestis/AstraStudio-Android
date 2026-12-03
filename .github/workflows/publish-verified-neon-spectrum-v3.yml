@@ -1,0 +1,58 @@
+name: Publish verified Neon Cathedral Live Spectrum V3
+on:
+  push:
+    branches: [render/neon-cathedral-live-spectrum-v3]
+    paths: ['.github/workflows/publish-verified-neon-spectrum-v3.yml']
+permissions:
+  contents: read
+env:
+  SOURCE_URL: https://github.com/weskestis/AstraStudio-Android/releases/download/neon-cathedral-expanse-4k60
+  MASTER: Neon_Cathedral_Expanse_4K60_Original_5.0.mp4
+  OUT: Neon_Cathedral_Live_Spectrum_V3_4K60_Original_5.0.mp4
+jobs:
+  deliver:
+    runs-on: ubuntu-latest
+    container: debian:trixie-slim
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Install media tools
+        run: |
+          apt-get -qq update
+          DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends ca-certificates curl ffmpeg git gh python3 > /dev/null
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 47154813929
+          pattern: piece-*
+          path: pieces
+          merge-multiple: true
+      - name: Assemble master and verify frame timing and both audio tracks
+        run: |
+          curl -fsSL --retry 4 "$SOURCE_URL/$MASTER" -o master.mp4
+          echo '265be34616ac7d41977700ed31bb4ce1e9ec7266186ed0cb1aa2cd3c53151664  master.mp4' | sha256sum -c -
+          python3 tools/neon-live-spectrum/assemble.py pieces master.mp4 "$OUT"
+      - name: Publish and verify master
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: neon-cathedral-live-spectrum-v3
+        run: |
+          set -eu
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --latest=false --title 'Neon Cathedral — Live Spectrum V3' --notes 'Full-length 3840 × 1644, 60 fps music visualizer. Eighty frequency bands per side sculpt five morphing 3D forms. Two live waveforms, a rolling spectrogram, and percussion-driven rings and sparks are generated from the recording. The original 5.0 192 kHz, 32-bit float master and a stereo audio track are included.'
+          fi
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$OUT"; then
+            gh release upload "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY"
+          fi
+          release_id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" > assets.json
+          python3 -c 'import json,os,pathlib; assets=json.load(open("assets.json")); p=pathlib.Path(os.environ["OUT"]); expected=pathlib.Path("digest.txt").read_text().split()[0]; assert len(assets)==1 and assets[0]["name"]==p.name and assets[0]["size"]==p.stat().st_size and assets[0]["state"]=="uploaded" and assets[0]["digest"]=="sha256:"+expected'
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
+          mkdir public
+          curl -fsSL --retry 5 --retry-all-errors "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$OUT" -o "public/$OUT"
+          (cd public && sha256sum -c ../digest.txt)
