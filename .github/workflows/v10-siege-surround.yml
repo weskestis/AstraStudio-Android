@@ -1,0 +1,81 @@
+name: Deliver v10 surround master
+on:
+  push:
+    branches: [delivery/v10-siege-surround]
+    paths:
+      - .github/workflows/v10-siege-surround.yml
+      - tools/v10-surround/**
+permissions:
+  contents: write
+concurrency:
+  group: v10-siege-surround-release
+  cancel-in-progress: false
+jobs:
+  master:
+    runs-on: ubuntu-24.04
+    container: python:3.12-slim-trixie
+    timeout-minutes: 40
+    env:
+      MASTER: Imperial_March_v10_Siege_Engine_7.1.4_192kHz_32Float.wv
+      SOURCE_ID: '825055064'
+      RELEASE_ID: '466659046'
+      OPENBLAS_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install render dependencies
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ffmpeg curl ca-certificates
+          python -m pip install --disable-pip-version-check numpy==2.3.5 scipy==1.17.0
+      - name: Recover the verified stereo master and Astra timing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 -H "Accept: application/octet-stream" -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$SOURCE_ID" -o v10.zip
+          echo "abcc3f3f4716058c7da84ea1058f5967776397f6461ea16f871e748be4ff5b45  v10.zip" | sha256sum -c -
+          python - <<'PY'
+          import io, json, shutil, zipfile
+          from pathlib import Path
+          with zipfile.ZipFile('v10.zip') as archive:
+              with archive.open('Imperial_March_RIDDIM_v10_Siege_Engine_Grove_MASTER_192k_32float.wav') as source, open('input.wav','wb') as dest:
+                  shutil.copyfileobj(source,dest)
+              with zipfile.ZipFile(io.BytesIO(archive.read('Imperial_March_RIDDIM_v10_Siege_Engine.astra'))) as project:
+                  Path('v10_timing.json').write_bytes(project.read('project.json'))
+          PY
+          echo "a8036c869067dee4f6a987c331179fb55837cdd04ad944385dc532593a94a7d4  input.wav" | sha256sum -c -
+      - name: Render all twelve channels
+        run: python tools/v10-surround/render.py
+      - name: Verify decoded samples against the approved master
+        run: |
+          ffmpeg -v error -xerror -i "$MASTER" -f f32le -c:a pcm_f32le decoded.f32
+          test "$(stat --format=%s decoded.f32)" = 2764800000
+          sha256sum decoded.f32
+          echo "1c9d7ae420194d9f7ca04e60c905c616aa0e336c4f99878dd8575a6b5deaf151  decoded.f32" | sha256sum -c -
+          ffprobe -v error -show_entries stream=sample_rate,channels,channel_layout,sample_fmt,duration_ts -of json "$MASTER" > stream.json
+          python - <<'PY'
+          import json
+          s=json.load(open('stream.json'))['streams'][0]
+          assert (s['sample_rate'],s['channels'],s['channel_layout'],s['sample_fmt'],s['duration_ts'])==('192000',12,'7.1.4','fltp',57600000),s
+          PY
+      - name: Attach the master to the existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsS --retry 2 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" -o release.json
+          python - <<'PY'
+          import json,os
+          j=json.load(open('release.json'))
+          assert j['draft'] and any(a['id']==int(os.environ['SOURCE_ID']) for a in j['assets'])
+          assert not any(a['name']==os.environ['MASTER'] for a in j['assets'])
+          PY
+          curl --fail-with-body --silent --show-error -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" --data-binary @"$MASTER" "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$MASTER" -o asset.json
+          python - <<'PY'
+          import hashlib,json,os
+          from pathlib import Path
+          p=Path(os.environ['MASTER']); a=json.load(open('asset.json'))
+          with p.open('rb') as f: digest='sha256:'+hashlib.file_digest(f,'sha256').hexdigest()
+          assert (a['name'],a['size'],a['state'],a['digest'])==(p.name,p.stat().st_size,'uploaded',digest),a
+          print(a['browser_download_url'],a['size'],a['digest'])
+          PY
