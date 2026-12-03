@@ -1,0 +1,59 @@
+name: Publish verified v32 Sample Dub assets
+on:
+  push:
+    branches:
+      - release-delivery/v32-sample-dub
+permissions:
+  contents: write
+concurrency:
+  group: publish-v32-sample-dub
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: v32-all-dub-192k-714
+    steps:
+      - name: Reassemble and verify audio release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+          from shutil import copyfileobj
+
+          files = json.loads(r'''[{"name":"Imperial_March_v32_Sample_Dub_Full_Track.m4a","bytes":11570326,"sha256":"9da55cf62bc8dd097acf5745c3b6a6c29948061fb9df1f9c38ea63c731da34bb","blobs":[{"sha":"d78da27c784af9103eb1ebc539a3d4dabb9325a8","bytes":900000},{"sha":"399420be587c3085e95d0b1aea9e8c1af918eac4","bytes":2700000},{"sha":"92c78b9a8fc28845d03794a47eae47cd8a7ec490","bytes":2700000},{"sha":"72cfe5b7e3547089ffbba891d5a48ab967229d46","bytes":2700000},{"sha":"18adea4fce94cd6747ea6bdfa1865f633c010ecb","bytes":2570326}]}]''')
+          folder = Path("verified")
+          folder.mkdir()
+          for item in files:
+              destination = folder / item["name"]
+              with destination.open("wb") as output:
+                  for chunk in item["blobs"]:
+                      url = "https://api.github.com/repos/" + os.environ["GH_REPO"] + "/git/blobs/" + chunk["sha"]
+                      subprocess.run(["curl", "--fail", "--silent", "--show-error", "--retry", "3", "--header", "Accept: application/vnd.github.raw+json", "--header", "Authorization: Bearer " + os.environ["GH_TOKEN"], "--output", "part.bin", url],check=True)
+                      if Path("part.bin").stat().st_size != chunk["bytes"]:
+                          raise SystemExit("Invalid chunk size")
+                      with Path("part.bin").open("rb") as source:
+                          copyfileobj(source, output)
+              with destination.open("rb") as complete:
+                  digest = hashlib.file_digest(complete, "sha256").hexdigest()
+              if destination.stat().st_size != item["bytes"] or digest != item["sha256"]:
+                  raise SystemExit(f"Invalid file: {destination.name}")
+              print(f"Verified {destination.name} ({destination.stat().st_size} bytes) {digest}")
+          PY
+      - name: Publish the checked release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --json tagName >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" verified/*
+          else
+            gh release create "$RELEASE_TAG" verified/* --target 7415f298f1fa2cd5f5c311a09cca7b710fdc0980 --prerelease --latest=false --title "Imperial March v32 — Sample Dub" --notes "Full-length v32 mix with the orchestral line dubbed using the uploaded Star Wars effects. The M4A is a stereo listening copy for Android."
+          fi
