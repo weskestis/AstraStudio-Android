@@ -1,0 +1,74 @@
+name: Package the v10 surround WAV
+on:
+  push:
+    branches: [delivery/v10-siege-surround]
+    paths:
+      - .github/workflows/v10-surround-wav.yml
+      - tools/v10-wav-delivery/**
+permissions:
+  contents: write
+concurrency:
+  group: v10-surround-wav-assets
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    container: debian:trixie-slim
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      STEM: Imperial_March_v10_Siege_Engine_7.1.4_192kHz
+      SOURCE_ID: '825226589'
+      RELEASE_ID: '466659046'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install archive and audio tools
+        run: |
+          apt-get update -qq
+          apt-get install -y --no-install-recommends ca-certificates curl ffmpeg xz-utils 7zip libarchive-tools python3 python3-numpy
+      - name: Recover the approved WavPack master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 3 -H "Accept: application/octet-stream" -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$SOURCE_ID" -o input.wv
+          echo "d07d1d2e89cf769e5def51bec70697bf0816693c0d810fbcc57b5a6469dbf03b  input.wv" | sha256sum -c -
+      - name: Decode the 32-bit master and verify all samples
+        run: |
+          set -o pipefail
+          ffmpeg -v error -xerror -i input.wv -map_metadata -1 -c:a pcm_f32le "${STEM}_32Float.wav"
+          ffmpeg -v error -xerror -i "${STEM}_32Float.wav" -c:a pcm_f32le -f f32le - | sha256sum > pcm.sha
+          test "$(cut -d' ' -f1 pcm.sha)" = 1c9d7ae420194d9f7ca04e60c905c616aa0e336c4f99878dd8575a6b5deaf151
+          sha256sum "${STEM}_32Float.wav" | cut -d' ' -f1 > wav.sha
+      - name: Create the direct-play 24-bit WAV
+        run: |
+          ffmpeg -v error -xerror -i "${STEM}_32Float.wav" -map_metadata -1 -af aresample=osf=s32:output_sample_bits=24:dither_method=triangular -c:a pcm_s24le "${STEM}_24bit.wav"
+          python3 tools/v10-wav-delivery/check_wavs.py "${STEM}_32Float.wav" "${STEM}_24bit.wav"
+      - name: Upload the direct-play WAV
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/v10-wav-delivery/attach.sh "${STEM}_24bit.wav" audio/wav
+      - name: Remove verified temporary inputs
+        run: rm -- input.wv "${STEM}_24bit.wav"
+      - name: Compress the full-precision WAV
+        run: |
+          xz -T4 --block-size=16MiB --delta=dist=48 --delta=dist=48 --lzma2=dict=2MiB,lc=2,lp=2,pb=2,mode=normal,mf=bt4,nice=32 -k "${STEM}_32Float.wav"
+          python3 tools/v10-wav-delivery/zip_xz.py "${STEM}_32Float.wav" "${STEM}_32Float.wav.xz" "${STEM}_32Float_WAV.zip"
+          test "$(stat -c%s "${STEM}_32Float_WAV.zip")" -lt 2147483648
+      - name: Extract the ZIP with two independent archive readers
+        run: |
+          set -o pipefail
+          archive="${STEM}_32Float_WAV.zip"
+          wav="${STEM}_32Float.wav"
+          seven=$(command -v 7zz || command -v 7z)
+          "$seven" x -so "$archive" "$wav" | sha256sum | cut -d' ' -f1 > seven.sha
+          cmp wav.sha seven.sha
+          bsdtar -xOf "$archive" "$wav" | sha256sum | cut -d' ' -f1 > bsdtar.sha
+          cmp wav.sha bsdtar.sha
+      - name: Upload the verified full-precision WAV ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/v10-wav-delivery/attach.sh "${STEM}_32Float_WAV.zip" application/zip
