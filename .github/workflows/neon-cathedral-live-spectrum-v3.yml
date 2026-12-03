@@ -108,7 +108,7 @@ jobs:
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "$OUT"; then
             gh release upload "$TAG" "$OUT" --repo "$GITHUB_REPOSITORY"
           fi
-          release_id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          release_id=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json apiUrl --jq ' .apiUrl | split("/") | last')
           gh api "repos/$GITHUB_REPOSITORY/releases/$release_id/assets" > assets.json
           python3 -c 'import json,os,pathlib; assets=json.load(open("assets.json")); p=pathlib.Path(os.environ["OUT"]); expected=pathlib.Path("digest.txt").read_text().split()[0]; assert len(assets)==1 and assets[0]["name"]==p.name and assets[0]["size"]==p.stat().st_size and assets[0]["state"]=="uploaded" and assets[0]["digest"]=="sha256:"+expected'
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest=false
