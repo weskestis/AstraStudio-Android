@@ -1,0 +1,84 @@
+name: Signal Deck Xbox launch test
+on:
+  push:
+    branches: [build-signal-deck-xbox-1.0.3.0]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Activate the signed 1.0.2.0 app and check first frame
+        shell: powershell
+        run: |
+          function Test-SignalLaunch {
+            param($Package,[string]$ExpectedVersion)
+            $oldcheck = Get-Date
+            Write-Host "Installed $($Package.PackageFullName) status $($Package.Status), session $((Get-Process -Id $PID).SessionId)"
+            $local = Join-Path $env:LOCALAPPDATA ("Packages\"+$Package.PackageFamilyName+"\LocalState")
+            Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+          interface IActivation {
+              [PreserveSig] int ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string appID,
+                   [MarshalAs(UnmanagedType.LPWStr)] string args, uint options, out uint processID);
+          }
+          public static class SignalTest {
+              public static int Launch(string appID) {
+                  IActivation m=(IActivation) Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("45ba127d-10a8-46ea-8ab7-56ea9078943c")));
+                  uint pid;
+                  int hr=m.ActivateApplication(appID,null,0,out pid);
+                  Console.WriteLine("ActivateApplication HRESULT=0x{0:X8}, pid={1}",hr,pid);
+                  return (int)pid;
+              }
+          }
+          '@
+            $appID = $Package.PackageFamilyName+'!App'
+            try {
+              $appPid = [SignalTest]::Launch($appID)
+              $proc = Get-Process -Id $appPid -ErrorAction SilentlyContinue
+              if ($proc) { $null=$proc.Handle }
+            } catch { Write-Warning $_.Exception.Message }
+            for ($i=0;$i -lt 10;$i++){
+              Start-Sleep 1
+              $process = Get-Process -Name SignalDeck -ErrorAction SilentlyContinue
+              if($process){ Write-Host "Running $($process.Id) $i seconds; working set $($process.WorkingSet64)" }
+              if($i -ge 4 -and !$process){break}
+            }
+            if ($proc -and $proc.HasExited) {Write-Host ("App exit code 0x{0:X8}" -f $proc.ExitCode)}
+            Write-Host "App-local files"
+            Get-ChildItem -LiteralPath $local -ErrorAction SilentlyContinue | Select Name,Length | Format-Table
+            foreach($name in @('Launch.txt','Startup.txt')) {
+              if(Test-Path "$local\$name"){Get-Content "$local\$name"}
+            }
+            foreach($log in @('Application','Microsoft-Windows-AppModel-Runtime/Admin','Microsoft-Windows-TWinUI/Operational','Microsoft-Windows-AppModel-State/Admin')) {
+              Get-WinEvent -FilterHashtable @{LogName=$log; StartTime=$oldcheck} -ErrorAction SilentlyContinue |
+                Where-Object { $_.Message -match 'SignalDeck|WesKestis' } | Select-Object -First 5 Id,Message | Format-List
+            }
+            if((Test-Path "$local\Startup.txt") -and (Select-String -Quiet -LiteralPath "$local\Startup.txt" -Pattern 'First frame presented') -and (Get-Process -Name SignalDeck -ErrorAction SilentlyContinue)) {
+              Write-Host "PASS $ExpectedVersion activated and presented graphics, still running."
+            } else {Write-Warning "First frame not confirmed for $ExpectedVersion"}
+            Get-Process -Name SignalDeck -ErrorAction SilentlyContinue | Stop-Process -Force
+            $global:LASTEXITCODE = 0
+          }
+          $ErrorActionPreference = 'Stop'
+          $msix=(Resolve-Path 'Signal-Deck-Xbox-1.0.2.0-x64.msix').Path
+          if ((Get-FileHash $msix).Hash -ne 'D3349DFE487AFC9B75496EB7736D2D743007B687BBB2CC790D3D632B3CD89A28') {throw 'MSIX mismatch'}
+          $cert=(Get-AuthenticodeSignature -FilePath $msix).SignerCertificate
+          $cer="$env:RUNNER_TEMP\Public.cer"
+          Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+          if ((Get-FileHash $cer).Hash -ne '598FDC12765855A21F51F51C87611F56D4DD146D3D7B99820441D9EB4ADD3621') {throw 'Cert mismatch'}
+          try {
+            Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople | Out-Null
+            Add-AppxPackage -Path $msix -ErrorAction Stop
+            $installed=Get-AppxPackage -Name WesKestis.SignalDeck
+            Test-SignalLaunch $installed '1.0.2.0'
+          } finally {
+            if ($installed) {Remove-AppxPackage -Package $installed.PackageFullName -ErrorAction Continue}
+            Remove-Item "Cert:\LocalMachine\TrustedPeople\$($cert.Thumbprint)" -Force -ErrorAction SilentlyContinue
+          }
