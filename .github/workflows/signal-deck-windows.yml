@@ -1,0 +1,95 @@
+name: Signal Deck Windows package check
+on:
+  push:
+    branches: [build-signal-deck-xbox-1.0.2.0]
+    paths: ['.github/workflows/signal-deck-windows.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check old package and use the Windows SDK to create and verify the update
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdk = Get-ChildItem 'C:\Program Files (x86)\Windows Kits\10\bin' -Directory |
+            Where-Object { $_.Name -like '10.0.*' -and (Test-Path "$($_.FullName)\x64\MakeAppx.exe") } |
+            Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+          $tools = Join-Path $sdk.FullName x64
+          Write-Output "Windows SDK $tools"
+          $original = (Resolve-Path 'Signal-Deck-Xbox-1.0.1.0-x64.msix').Path
+          if ((Get-FileHash $original).Hash -ne 'ea0d006b98c700c9b989abb0bbea4c4b62a2593873b6c060625ab2accf84b528') {throw 'Input mismatch'}
+          $folder = Join-Path $env:RUNNER_TEMP 'sd-package'
+          New-Item -ItemType Directory $folder | Out-Null
+          Set-Location $folder
+          $oldcheck = Get-Date
+          & "$tools\MakeAppx.exe" unpack /p $original /d old-test /o
+          Write-Output "Original MakeAppx result $LASTEXITCODE"
+          & "$tools\SignTool.exe" verify /pa /v $original
+          Write-Output "Original SignTool result without certificate trust $LASTEXITCODE"
+          $global:LASTEXITCODE=0
+          Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-AppxPackaging/Operational'; StartTime=$oldcheck} -ErrorAction SilentlyContinue |
+            Select-Object -First 10 Id,Message | Format-List
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($original,"$folder\input")
+          New-Item -ItemType Directory stage | Out-Null
+          Copy-Item -Recurse input\Assets stage\
+          $file = "$folder\stage\AppxManifest.xml"
+          $xml = [IO.File]::ReadAllText("$folder\input\AppxManifest.xml")
+          if (!$xml.Contains('Version="1.0.1.0"')) {throw 'Unexpected version'}
+          [IO.File]::WriteAllText($file,$xml.Replace('Version="1.0.1.0"','Version="1.0.2.0"'))
+          & "$tools\MakePri.exe" createconfig /cf "$folder\pri.xml" /dq en-US /o
+          if ($LASTEXITCODE) {throw 'PRI configuration error'}
+          & "$tools\MakePri.exe" new /pr "$folder\stage" /cf "$folder\pri.xml" /mn $file /of "$folder\stage\resources.pri" /o
+          if ($LASTEXITCODE) {throw 'PRI generation error'}
+          Copy-Item -Recurse input\Audio stage\
+          Copy-Item input\SignalDeck.exe stage\
+          $output = "$env:GITHUB_WORKSPACE\out"
+          New-Item -ItemType Directory $output | Out-Null
+          $msix = "$output\Signal-Deck-Xbox-1.0.2.0-x64.msix"
+          $cer = "$output\Signal-Deck-Xbox-1.0.2.0.cer"
+          & "$tools\MakeAppx.exe" pack /o /d "$folder\stage" /p $msix /h SHA256
+          if ($LASTEXITCODE) {throw 'Cannot make AppX'}
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=SignalDeckDev' -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -KeyExportPolicy NonExportable -NotBefore ((Get-Date).AddDays(-3)) -NotAfter ((Get-Date).AddYears(10))
+          $id=$cert.Thumbprint
+          try {
+            Export-Certificate -Cert $cert -FilePath $cer | Out-Null
+            & "$tools\SignTool.exe" sign /fd SHA256 /sha1 $id /s My /v $msix
+            if ($LASTEXITCODE) {throw 'Signing failed'}
+            Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+            & "$tools\SignTool.exe" verify /pa /v $msix
+            if ($LASTEXITCODE) {throw 'Signature verification failed'}
+            & "$tools\MakeAppx.exe" unpack /p $msix /d extracted /o
+            if ($LASTEXITCODE) {throw 'Windows package read failed'}
+            $payload = Get-ChildItem "$folder\stage" -File -Recurse
+            foreach ($f in $payload) {
+              $name=$f.FullName.Substring("$folder\stage\".Length)
+              if ((Get-FileHash $f.FullName).Hash -ne (Get-FileHash "$folder\extracted\$name").Hash) {throw "Mismatch $name"}
+            }
+            Write-Output "All $($payload.Count) package files verified"
+            Get-FileHash $msix,$cer -Algorithm SHA256 | Format-List
+            try {
+              Add-AppxPackage -Path $msix -ErrorAction Stop
+              $installed=Get-AppxPackage -Name WesKestis.SignalDeck
+              if ($installed) {
+                Write-Output "Registered $($installed.PackageFullName) Status $($installed.Status)"
+                Remove-AppxPackage -Package $installed.PackageFullName -ErrorAction Stop
+              }
+            } catch {
+              Write-Warning "Runner deployment check: $($_.Exception.Message)"
+            }
+          } finally {
+            Remove-Item "Cert:\LocalMachine\Root\$id" -Force -ErrorAction SilentlyContinue
+            Remove-Item "Cert:\CurrentUser\My\$id" -DeleteKey -Force -ErrorAction SilentlyContinue
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Signal-Deck-Windows-SDK-1.0.2.0
+          path: out/*
+          if-no-files-found: error
+          retention-days: 3
